@@ -7,6 +7,7 @@ use App\Models\AdminPermissionGrant;
 use App\Services\UserDeactivationService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Livewire\Livewire;
+use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Facades\Password;
 use App\Filament\Resources\Users\Pages\CreateUser;
 use App\Filament\Resources\Users\Pages\EditUser;
@@ -243,6 +244,80 @@ class FilamentUserResourceActionsTest extends TestCase
 
         $this->assertDatabaseMissing('users', [
             'email' => 'nuevo@example.com',
+        ]);
+    }
+
+    public function test_filament_create_requires_salesforce_id_for_ranked_extra_roles(): void
+    {
+        $admin = User::factory()->create([
+            'role' => User::ROLE_ADMIN,
+            'is_active' => true,
+        ]);
+
+        Livewire::actingAs($admin);
+
+        Livewire::test(CreateUser::class)
+            ->set('data.name', 'Comercial sin Salesforce')
+            ->set('data.email', 'filament-comercial-sin-sf@example.com')
+            ->set('data.company_entry_date', '2024-01-02')
+            ->set('data.job_position', 'Comercial')
+            ->set('data.role', User::ROLE_USER)
+            ->set('data.extra_role', User::ROLE_COMMERCIAL)
+            ->call('create')
+            ->assertHasFormErrors(['salesforce_user_id']);
+    }
+
+    public function test_filament_create_saves_an_optional_salesforce_id_for_other_extra_roles(): void
+    {
+        Notification::fake();
+        $admin = User::factory()->create([
+            'role' => User::ROLE_ADMIN,
+            'is_active' => true,
+        ]);
+
+        Livewire::actingAs($admin);
+
+        Livewire::test(CreateUser::class)
+            ->set('data.name', 'Marketing con Salesforce')
+            ->set('data.email', 'filament-marketing-con-sf@example.com')
+            ->set('data.company_entry_date', '2024-01-02')
+            ->set('data.job_position', 'Marketing')
+            ->set('data.role', User::ROLE_USER)
+            ->set('data.extra_role', User::ROLE_MARKETING)
+            ->set('data.salesforce_user_id', 'SF-FILAMENT-MARKETING-001')
+            ->call('create')
+            ->assertHasNoFormErrors();
+
+        $this->assertDatabaseHas('users', [
+            'email' => 'filament-marketing-con-sf@example.com',
+            'salesforce_user_id' => 'SF-FILAMENT-MARKETING-001',
+        ]);
+    }
+
+    public function test_filament_edit_keeps_salesforce_id_when_extra_role_changes(): void
+    {
+        $admin = User::factory()->create([
+            'role' => User::ROLE_ADMIN,
+            'is_active' => true,
+        ]);
+        $user = User::factory()->create([
+            'role' => User::ROLE_USER,
+            'extra_role' => User::ROLE_MARKETING,
+            'salesforce_user_id' => 'SF-FILAMENT-KEEP-001',
+            'is_active' => true,
+        ]);
+
+        Livewire::actingAs($admin);
+
+        Livewire::test(EditUser::class, ['record' => $user->getKey()])
+            ->set('data.extra_role', User::ROLE_ADMINISTRATION)
+            ->call('save', false, false)
+            ->assertHasNoFormErrors();
+
+        $this->assertDatabaseHas('users', [
+            'id' => $user->id,
+            'extra_role' => User::ROLE_ADMINISTRATION,
+            'salesforce_user_id' => 'SF-FILAMENT-KEEP-001',
         ]);
     }
 

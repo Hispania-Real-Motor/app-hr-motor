@@ -21,7 +21,7 @@ class CreateUser extends CreateRecord
 
     protected function handleRecordCreation(array $data): User
     {
-        return app(UserProvisioningService::class)->create($data);
+        return app(UserProvisioningService::class)->create($data, preserveOptionalSalesforceUserId: true);
     }
 
     protected function afterCreate(): void

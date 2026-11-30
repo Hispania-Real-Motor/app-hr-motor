@@ -11,7 +11,7 @@ use Illuminate\Support\Str;
 class UserProvisioningService
 {
     /** @throws QueryException */
-    public function create(array $data): User
+    public function create(array $data, bool $preserveOptionalSalesforceUserId = false): User
     {
         $dealership = filled($data['dealership_id'] ?? null)
             ? Dealership::query()->find($data['dealership_id'])
@@ -40,7 +40,9 @@ class UserProvisioningService
             'enreach_extension' => $data['enreach_extension'] ?? null,
             'dealership' => $dealership?->name,
             'dealership_id' => $dealership?->id,
-            'salesforce_user_id' => $isRanked ? ($data['salesforce_user_id'] ?? null) : null,
+            'salesforce_user_id' => ($isRanked || $preserveOptionalSalesforceUserId)
+                ? ($data['salesforce_user_id'] ?? null)
+                : null,
             ...$schedule,
             'password' => Hash::make(Str::password(32)),
             'is_active' => false,
