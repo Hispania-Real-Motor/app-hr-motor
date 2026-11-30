@@ -163,10 +163,6 @@ class UserResource extends Resource
                 ->searchable()
                 ->live()
                 ->afterStateUpdated(function (Set $set, ?string $state) use ($itScheduleFields): void {
-                    if (! in_array($state, [User::ROLE_COMMERCIAL, User::ROLE_STORE_MANAGER, User::ROLE_AREA_MANAGER, User::ROLE_HR_NEWCARS], true)) {
-                        $set('salesforce_user_id', null);
-                    }
-
                     if ($state !== User::ROLE_INFORMATION_TECHNOLOGY) {
                         foreach ($itScheduleFields as $field) {
                             $set($field, null);
@@ -203,9 +199,8 @@ class UserResource extends Resource
             TextInput::make('salesforce_user_id')
                 ->label('ID Salesforce')
                 ->maxLength(255)
-                ->visible(fn (Get $get): bool => in_array($get('extra_role'), [User::ROLE_COMMERCIAL, User::ROLE_STORE_MANAGER, User::ROLE_AREA_MANAGER, User::ROLE_HR_NEWCARS], true))
                 ->required(fn (Get $get): bool => in_array($get('extra_role'), [User::ROLE_COMMERCIAL, User::ROLE_STORE_MANAGER, User::ROLE_AREA_MANAGER, User::ROLE_HR_NEWCARS], true))
-                ->dehydrated(fn (Get $get): bool => in_array($get('extra_role'), [User::ROLE_COMMERCIAL, User::ROLE_STORE_MANAGER, User::ROLE_AREA_MANAGER, User::ROLE_HR_NEWCARS], true)),
+                ->unique(ignoreRecord: true),
             Section::make('Horario IT')
                 ->description('Los sábados y domingos no llevan horario.')
                 ->visible(fn (Get $get): bool => $get('extra_role') === User::ROLE_INFORMATION_TECHNOLOGY)
