@@ -55,12 +55,17 @@ class CallAuditsTest extends TestCase
         ]);
 
         $this->actingAs($user)->get(route('call-audits.index'))->assertForbidden();
+        $this->actingAs($user)->get(route('call-audits.dashboard'))->assertForbidden();
         $this->actingAs($user)->get(route('call-audits.show', $audit))->assertForbidden();
         $this->assertStringNotContainsString('Auditorías IA de llamadas', view('components.layout.navbar')->render());
 
         $this->grant($user);
 
         $this->get('/backoffice')->assertForbidden();
+        $this->get(route('call-audits.dashboard'))
+            ->assertOk()
+            ->assertSee('Panel de auditorías IA de llamadas')
+            ->assertSee('Ver todas las llamadas');
         $this->get(route('call-audits.index'))->assertOk()->assertSee('PUID-DENIED');
         $this->get(route('call-audits.show', $audit))
             ->assertOk()
@@ -76,6 +81,405 @@ class CallAuditsTest extends TestCase
                 'Criterios de evaluación',
             ]);
         $this->assertStringContainsString('Auditorías IA de llamadas', view('components.layout.navbar')->render());
+    }
+
+    public function test_dashboard_aggregates_visible_audits_including_zero_score_and_unscored_coverage(): void
+    {
+        $user = User::factory()->create(['role' => User::ROLE_MANAGER, 'extra_role' => null]);
+        $this->grant($user);
+
+        $zero = $this->createTranscription('PUID-DASH-ZERO');
+        EnreachCallAudit::query()->create([
+            'transcription_id' => $zero->id,
+            'score' => 0,
+            'audit_result' => [
+                'requiresListening' => true,
+                'score' => ['cobertura' => 50],
+            ],
+        ]);
+
+        $scored = $this->createTranscription('PUID-DASH-SCORED');
+        EnreachCallAudit::query()->create([
+            'transcription_id' => $scored->id,
+            'score' => 8,
+            'audit_result' => [
+                'requiresListening' => false,
+                'score' => ['cobertura' => 80],
+            ],
+        ]);
+
+        $withoutScore = $this->createTranscription('PUID-DASH-NO-SCORE');
+        EnreachCallAudit::query()->create([
+            'transcription_id' => $withoutScore->id,
+            'score' => null,
+            'audit_result' => ['score' => ['cobertura' => 90]],
+        ]);
+
+        $fallbackListening = $this->createTranscription('PUID-DASH-FALLBACK-LISTENING');
+        EnreachCallAudit::query()->create([
+            'transcription_id' => $fallbackListening->id,
+            'score' => null,
+            'audit_result' => ['score' => ['requiereEscucha' => true]],
+        ]);
+
+        $notAudited = $this->createTranscription('PUID-DASH-NOT-AUDITED', false);
+        EnreachCallAudit::query()->create([
+            'transcription_id' => $notAudited->id,
+            'score' => 10,
+            'audit_result' => ['requiresListening' => true, 'score' => ['cobertura' => 100]],
+        ]);
+
+        $this->actingAs($user)->get(route('call-audits.dashboard'))
+            ->assertOk()
+            ->assertSee('0,0')
+            ->assertSee('2')
+            ->assertSee('73,3%')
+            ->assertSee('2')
+            ->assertSee(route('call-audits.index', ['score_filter' => 'with_score']), false)
+            ->assertSee(route('call-audits.index', ['requires_listening' => '1']), false)
+            ->assertSee(route('call-audits.index'), false);
+
+        $this->get(route('call-audits.index', ['score_filter' => 'with_score']))
+            ->assertOk()
+            ->assertSee('2 resultado(s) disponible(s).')
+            ->assertSee('option value="with_score" selected', false);
+        $this->get(route('call-audits.index', ['requires_listening' => '1']))
+            ->assertOk()
+            ->assertSee('2 resultado(s) disponible(s).')
+            ->assertSee('name="requires_listening" value="1" data-live-filter="change" checked', false);
+    }
+
+    public function test_dashboard_date_range_defaults_to_thirty_days_and_rejects_invalid_ranges(): void
+    {
+        $user = User::factory()->create(['role' => User::ROLE_MANAGER, 'extra_role' => null]);
+        $this->grant($user);
+        $today = \Carbon\CarbonImmutable::now(config('app.timezone'))->startOfDay();
+        $defaultFrom = $today->subDays(29);
+
+        $insideStart = EnreachCallAudit::query()->create([
+            'transcription_id' => $this->createTranscription('PUID-DATE-START')->id,
+            'score' => 6,
+            'audit_result' => [],
+        ]);
+        $insideStart->forceFill(['created_at' => $defaultFrom->setTimezone('UTC')->format('Y-m-d H:i:s')])->save();
+
+        $insideEnd = EnreachCallAudit::query()->create([
+            'transcription_id' => $this->createTranscription('PUID-DATE-END')->id,
+            'score' => 8,
+            'audit_result' => [],
+        ]);
+        $insideEnd->forceFill(['created_at' => $today->addDay()->subSecond()->setTimezone('UTC')->format('Y-m-d H:i:s')])->save();
+
+        $outside = EnreachCallAudit::query()->create([
+            'transcription_id' => $this->createTranscription('PUID-DATE-OUTSIDE')->id,
+            'score' => 10,
+            'audit_result' => [],
+        ]);
+        $outside->forceFill(['created_at' => $defaultFrom->subSecond()->setTimezone('UTC')->format('Y-m-d H:i:s')])->save();
+
+        $this->actingAs($user)->get(route('call-audits.dashboard'))
+            ->assertOk()
+            ->assertSee('value="' . $defaultFrom->toDateString() . '"', false)
+            ->assertSee('value="' . $today->toDateString() . '"', false)
+            ->assertSee('7,0');
+
+        $this->getJson(route('call-audits.dashboard', [
+            'date_from' => $today->toDateString(),
+            'date_to' => $defaultFrom->toDateString(),
+            'ajax' => 1,
+        ]))->assertStatus(422);
+    }
+
+    public function test_dashboard_zone_scope_updates_cards_and_preserves_zone_in_list_links(): void
+    {
+        $viewer = User::factory()->create(['role' => User::ROLE_MANAGER, 'extra_role' => null]);
+        $this->grant($viewer);
+
+        $north = Zone::query()->create(['name' => 'Zona Panel Norte']);
+        $south = Zone::query()->create(['name' => 'Zona Panel Sur']);
+        $northDealership = Dealership::factory()->create(['zone_id' => $north->id]);
+        $southDealership = Dealership::factory()->create(['zone_id' => $south->id]);
+        $northCommercial = User::factory()->create([
+            'salesforce_user_id' => 'SF-PANEL-NORTH',
+            'dealership_id' => $northDealership->id,
+        ]);
+        $southCommercial = User::factory()->create([
+            'salesforce_user_id' => 'SF-PANEL-SOUTH',
+            'dealership_id' => $southDealership->id,
+        ]);
+
+        $northTranscription = $this->createTranscription('PUID-PANEL-NORTH');
+        EnreachCallAudit::query()->create([
+            'transcription_id' => $northTranscription->id,
+            'score' => 0,
+            'audit_result' => [
+                'attribution' => ['employeeId' => $northCommercial->salesforce_user_id],
+                'requiresListening' => true,
+                'score' => ['cobertura' => 40],
+            ],
+        ]);
+        $southTranscription = $this->createTranscription('PUID-PANEL-SOUTH');
+        EnreachCallAudit::query()->create([
+            'transcription_id' => $southTranscription->id,
+            'score' => 8,
+            'audit_result' => [
+                'attribution' => ['employeeId' => $southCommercial->salesforce_user_id],
+                'requiresListening' => false,
+                'score' => ['cobertura' => 80],
+            ],
+        ]);
+
+        $zoneQuery = ['zone_id' => $north->id];
+        $response = $this->actingAs($viewer)->get(route('call-audits.dashboard', $zoneQuery));
+
+        $response->assertOk()
+            ->assertSee('0,0')
+            ->assertSee('40,0%')
+            ->assertSee('option value="' . $north->id . '" selected', false)
+            ->assertSee(route('call-audits.index', $zoneQuery), false)
+            ->assertSee(route('call-audits.index', array_merge($zoneQuery, ['score_filter' => 'with_score'])), false)
+            ->assertSee(route('call-audits.index', array_merge($zoneQuery, ['requires_listening' => '1'])), false);
+
+        $this->get(route('call-audits.index', $zoneQuery + ['score_filter' => 'with_score']))
+            ->assertOk()
+            ->assertSee('1 resultado(s) disponible(s).');
+        $this->get(route('call-audits.index', $zoneQuery + ['requires_listening' => '1']))
+            ->assertOk()
+            ->assertSee('1 resultado(s) disponible(s).');
+
+        $this->getJson(route('call-audits.dashboard', $zoneQuery + ['ajax' => 1]))
+            ->assertOk()
+            ->assertJsonStructure(['html'])
+            ->assertJsonPath('html', fn (string $html): bool => str_contains($html, 'Zona Panel Norte')
+                && str_contains($html, 'option value="' . $north->id . '" selected'));
+    }
+
+    public function test_dashboard_territorial_comparison_aggregates_scores_by_zone_and_excludes_nulls(): void
+    {
+        $viewer = User::factory()->create(['role' => User::ROLE_MANAGER, 'extra_role' => null]);
+        $this->grant($viewer);
+
+        $zoneWithZero = Zone::query()->create(['name' => 'Zona Chart Cero']);
+        $zoneWithScore = Zone::query()->create(['name' => 'Zona Chart Alta']);
+        $zoneWithoutData = Zone::query()->create(['name' => 'Zona Chart Sin Datos']);
+        $zeroDealership = Dealership::factory()->create(['zone_id' => $zoneWithZero->id]);
+        $scoreDealership = Dealership::factory()->create(['zone_id' => $zoneWithScore->id]);
+        $zeroCommercial = User::factory()->create([
+            'salesforce_user_id' => 'SF-CHART-ZERO',
+            'dealership_id' => $zeroDealership->id,
+        ]);
+        $scoreCommercial = User::factory()->create([
+            'salesforce_user_id' => 'SF-CHART-HIGH',
+            'dealership_id' => $scoreDealership->id,
+        ]);
+
+        $zeroAudit = EnreachCallAudit::query()->create([
+            'transcription_id' => $this->createTranscription('PUID-CHART-ZERO')->id,
+            'score' => 0,
+            'audit_result' => ['attribution' => ['employeeId' => $zeroCommercial->salesforce_user_id]],
+        ]);
+        EnreachCallAudit::query()->create([
+            'transcription_id' => $this->createTranscription('PUID-CHART-NULL')->id,
+            'score' => null,
+            'audit_result' => ['attribution' => ['employeeId' => $zeroCommercial->salesforce_user_id]],
+        ]);
+        EnreachCallAudit::query()->create([
+            'transcription_id' => $this->createTranscription('PUID-CHART-HIGH')->id,
+            'score' => 8,
+            'audit_result' => ['attribution' => ['employeeId' => $scoreCommercial->salesforce_user_id]],
+        ]);
+
+        $response = $this->actingAs($viewer)->get(route('call-audits.dashboard'));
+
+        $response->assertOk()
+            ->assertSee('Comparativa territorial')
+            ->assertSee('0,0/10')
+            ->assertSee('8,0/10')
+            ->assertSee('1 auditoría')
+            ->assertSee('Zona Chart Sin Datos')
+            ->assertSee('Sin datos')
+            ->assertSee('data-call-audits-territorial-body', false)
+            ->assertSeeInOrder(['Zona Chart Alta', 'Zona Chart Cero', 'Zona Chart Sin Datos']);
+
+        $this->assertNotNull($zeroAudit->id);
+    }
+
+    public function test_dashboard_score_evolution_has_six_months_target_zero_and_selected_zone_series(): void
+    {
+        $viewer = User::factory()->create(['role' => User::ROLE_MANAGER, 'extra_role' => null]);
+        $this->grant($viewer);
+        $zone = Zone::query()->create(['name' => 'Zona Evolución']);
+        $dealership = Dealership::factory()->create(['zone_id' => $zone->id]);
+        $commercial = User::factory()->create([
+            'salesforce_user_id' => 'SF-EVOLUTION',
+            'dealership_id' => $dealership->id,
+        ]);
+        $now = \Carbon\CarbonImmutable::now(config('app.timezone'))->startOfMonth();
+
+        $this->createEvolutionAudit($commercial->salesforce_user_id, 0, $now->subMonths(5));
+        $this->createEvolutionAudit($commercial->salesforce_user_id, 8, $now);
+        $this->createEvolutionAudit($commercial->salesforce_user_id, null, $now->subMonths(2));
+
+        $response = $this->actingAs($viewer)->get(route('call-audits.dashboard', ['zone_id' => $zone->id]));
+
+        $html = $response->getContent();
+        $response->assertOk()
+            ->assertSee('Evolución de la nota media')
+            ->assertSee('Media nacional')
+            ->assertSee('Zona Evolución')
+            ->assertSee('En curso')
+            ->assertSee('Objetivo')
+            ->assertSee('0,0/10')
+            ->assertSee('viewBox="0 0 940 280"', false)
+            ->assertSee('Media provisional', false);
+
+        for ($offset = 5; $offset >= 0; $offset--) {
+            $month = $now->subMonths($offset);
+            $monthsInSpanish = [1 => 'ene', 2 => 'feb', 3 => 'mar', 4 => 'abr', 5 => 'may', 6 => 'jun', 7 => 'jul', 8 => 'ago', 9 => 'sep', 10 => 'oct', 11 => 'nov', 12 => 'dic'];
+            $this->assertStringContainsString($monthsInSpanish[(int) $month->format('n')] . ' ' . $month->format('Y'), $html);
+        }
+
+        // The target has no markers; the two data series have two points each
+        // because the month without a computable score remains a gap.
+        $this->assertSame(4, substr_count($html, '<circle '));
+    }
+
+    public function test_unresolved_audit_counts_in_unfiltered_totals_and_national_evolution_but_not_selected_zone(): void
+    {
+        $viewer = User::factory()->create(['role' => User::ROLE_MANAGER, 'extra_role' => null]);
+        $this->grant($viewer);
+        $zone = Zone::query()->create(['name' => 'Zona Resuelta Distinta']);
+        $audit = EnreachCallAudit::query()->create([
+            'transcription_id' => $this->createTranscription('PUID-UNRESOLVED-NATIONAL')->id,
+            'score' => 8.3,
+            'audit_result' => [
+                'attribution' => ['employeeId' => 'SF-NOT-IN-LOCAL-USERS'],
+                'requiresListening' => true,
+                'score' => ['cobertura' => 84],
+            ],
+        ]);
+
+        $unfiltered = $this->actingAs($viewer)->get(route('call-audits.dashboard'));
+        $unfilteredHtml = $unfiltered->getContent();
+        $unfiltered->assertOk()
+            ->assertSee('8,3')
+            ->assertSee('84,0%')
+            ->assertSee('Evolución de la nota media')
+            ->assertSee('Media provisional · Media nacional: 8,3/10 · 1 auditoría computable', false);
+
+        $this->get(route('call-audits.dashboard', ['zone_id' => $zone->id]))
+            ->assertOk()
+            ->assertSee('—')
+            ->assertSee('0');
+        $this->assertNotSame('', $unfilteredHtml);
+        $this->assertNotNull($audit->id);
+    }
+
+    private function createEvolutionAudit(string $employeeId, ?int $score, \Carbon\CarbonImmutable $month): EnreachCallAudit
+    {
+        $audit = EnreachCallAudit::query()->create([
+            'transcription_id' => $this->createTranscription('PUID-EVOLUTION-' . uniqid())->id,
+            'score' => $score,
+            'audit_result' => ['attribution' => ['employeeId' => $employeeId]],
+        ]);
+        $audit->forceFill([
+            'created_at' => $month->addDays(3)->setTimezone('UTC')->format('Y-m-d H:i:s'),
+        ])->save();
+
+        return $audit;
+    }
+
+    public function test_score_evolution_includes_audit_created_on_the_first_day_of_the_current_month(): void
+    {
+        $frozenNow = \Carbon\CarbonImmutable::parse('2026-12-01 12:00:00', config('app.timezone'));
+        \Carbon\CarbonImmutable::setTestNow($frozenNow);
+
+        try {
+            $viewer = User::factory()->create(['role' => User::ROLE_MANAGER, 'extra_role' => null]);
+            $this->grant($viewer);
+            $zone = Zone::query()->create(['name' => 'Zona Día Uno']);
+            $dealership = Dealership::factory()->create(['zone_id' => $zone->id]);
+            $commercial = User::factory()->create([
+                'salesforce_user_id' => 'SF-FIRST-DAY',
+                'dealership_id' => $dealership->id,
+            ]);
+            $audit = EnreachCallAudit::query()->create([
+                'transcription_id' => $this->createTranscription('PUID-FIRST-DAY')->id,
+                'score' => 6,
+                'audit_result' => ['attribution' => ['employeeId' => $commercial->salesforce_user_id]],
+            ]);
+            $audit->forceFill([
+                'created_at' => $frozenNow->subHour()->setTimezone('UTC')->format('Y-m-d H:i:s'),
+            ])->save();
+
+            $response = $this->actingAs($viewer)->get(route('call-audits.dashboard'));
+
+            $response->assertOk()
+                ->assertSee('dic 2026 · Media nacional: 6,0/10 · 1 auditorías computables', false)
+                ->assertSee('dic 2026 · Zona Día Uno: 6,0/10 · 1 auditorías computables', false);
+            $this->assertNotNull($audit->id);
+        } finally {
+            \Carbon\CarbonImmutable::setTestNow();
+        }
+    }
+
+    public function test_dashboard_delegation_ranking_aggregates_all_audits_and_supports_ajax_sorting(): void
+    {
+        $viewer = User::factory()->create(['role' => User::ROLE_MANAGER, 'extra_role' => null]);
+        $this->grant($viewer);
+        $zone = Zone::query()->create(['name' => 'Zona Ranking']);
+        $highDealership = Dealership::factory()->create(['name' => 'Delegación Alta', 'zone_id' => $zone->id]);
+        $zeroDealership = Dealership::factory()->create(['name' => 'Delegación Cero', 'zone_id' => $zone->id]);
+        Dealership::factory()->create(['name' => 'Delegación Vacía', 'zone_id' => $zone->id]);
+        $highUser = User::factory()->create(['salesforce_user_id' => 'SF-RANK-HIGH', 'dealership_id' => $highDealership->id]);
+        $zeroUser = User::factory()->create(['salesforce_user_id' => 'SF-RANK-ZERO', 'dealership_id' => $zeroDealership->id]);
+
+        EnreachCallAudit::query()->create([
+            'transcription_id' => $this->createTranscription('PUID-RANK-HIGH')->id,
+            'score' => 10,
+            'audit_result' => [
+                'attribution' => ['employeeId' => $highUser->salesforce_user_id],
+                'requiresListening' => true,
+                'score' => ['cobertura' => 100],
+            ],
+        ]);
+        EnreachCallAudit::query()->create([
+            'transcription_id' => $this->createTranscription('PUID-RANK-ZERO')->id,
+            'score' => 0,
+            'audit_result' => [
+                'attribution' => ['employeeId' => $zeroUser->salesforce_user_id],
+                'score' => ['cobertura' => 0],
+            ],
+        ]);
+        EnreachCallAudit::query()->create([
+            'transcription_id' => $this->createTranscription('PUID-RANK-NULL')->id,
+            'score' => null,
+            'audit_result' => [
+                'attribution' => ['employeeId' => $zeroUser->salesforce_user_id],
+                'score' => [],
+            ],
+        ]);
+
+        $response = $this->actingAs($viewer)->get(route('call-audits.dashboard', ['zone_id' => $zone->id]));
+
+        $response->assertOk()
+            ->assertSee('Ranking de delegaciones')
+            ->assertSee('Mostrando 3 de 3 delegaciones')
+            ->assertSee('10,0/10')
+            ->assertSee('0,0/10')
+            ->assertSee('100,0%')
+            ->assertSee('Sin nota')
+            ->assertSeeInOrder(['Delegación Alta', 'Delegación Cero', 'Delegación Vacía']);
+
+        $this->getJson(route('call-audits.dashboard', [
+            'zone_id' => $zone->id,
+            'ranking_sort' => 'audits',
+            'ranking_direction' => 'asc',
+            'ajax' => 1,
+        ]))
+            ->assertOk()
+            ->assertJsonPath('html', fn (string $html): bool => str_contains($html, 'Ranking de delegaciones')
+                && str_contains($html, 'aria-sort="ascending"'));
     }
 
     public function test_delete_permission_controls_buttons_and_removes_audit_and_transcription(): void
@@ -413,6 +817,123 @@ class CallAuditsTest extends TestCase
             ->assertDontSee('[00:06:04] [00:06:04] Cita ya marcada')
             ->assertDontSee('247')
             ->assertDontSee('364');
+    }
+
+    public function test_dashboard_calculates_criterion_compliance_without_using_global_score_or_na_ne_in_denominator(): void
+    {
+        $user = User::factory()->create(['role' => User::ROLE_MANAGER, 'extra_role' => null]);
+        $this->grant($user);
+
+        foreach ([
+            ['status' => 'Cumple', 'score' => 8],
+            ['status' => 'Cumple', 'score' => null],
+            ['status' => 'Cumple parcialmente', 'score' => null],
+            ['status' => 'No cumple', 'score' => null],
+            ['status' => 'N/A', 'score' => null],
+            ['status' => 'N/E', 'score' => null],
+        ] as $index => $item) {
+            $transcription = $this->createTranscription('PUID-COMPLIANCE-' . $index);
+            EnreachCallAudit::query()->create([
+                'transcription_id' => $transcription->id,
+                'score' => $item['score'],
+                'rules_version' => 'rules-current',
+                'audit_result' => [
+                    'evaluation' => [
+                        'criterios' => [[
+                            'id' => 'C03',
+                            'nombre' => 'Cierre',
+                            'bloque' => 'Proceso comercial',
+                            'valoracion' => $item['status'],
+                        ]],
+                    ],
+                ],
+            ]);
+        }
+
+        $this->actingAs($user)->get(route('call-audits.dashboard'))
+            ->assertOk()
+            ->assertSee('Cumplimiento por criterio')
+            ->assertSee('Versión de reglas: rules-current')
+            ->assertSee('C03 · Cierre')
+            ->assertSee('62,5%')
+            ->assertSee('4 evaluaciones')
+            ->assertSee('Evaluables: 4 · Cumple: 2 · Parcial: 1 · No cumple: 1 · N/A: 1 · N/E: 1');
+    }
+
+    public function test_dashboard_keeps_real_zero_compliance_and_excludes_an_older_rules_version(): void
+    {
+        $user = User::factory()->create(['role' => User::ROLE_MANAGER, 'extra_role' => null]);
+        $this->grant($user);
+
+        $oldTranscription = $this->createTranscription('PUID-COMPLIANCE-OLD');
+        EnreachCallAudit::query()->create([
+            'transcription_id' => $oldTranscription->id,
+            'rules_version' => 'rules-old',
+            'audit_result' => [
+                'evaluation' => ['criterios' => [['id' => 'C11', 'nombre' => 'Garantía', 'valoracion' => 'Cumple']]],
+            ],
+        ]);
+
+        foreach (['No cumple', 'No cumple'] as $index => $status) {
+            $transcription = $this->createTranscription('PUID-COMPLIANCE-ZERO-' . $index);
+            EnreachCallAudit::query()->create([
+                'transcription_id' => $transcription->id,
+                'rules_version' => 'rules-current',
+                'audit_result' => [
+                    'evaluation' => ['criterios' => [['id' => 'C11', 'nombre' => 'Garantía', 'valoracion' => $status]]],
+                ],
+            ]);
+        }
+
+        $this->actingAs($user)->get(route('call-audits.dashboard'))
+            ->assertOk()
+            ->assertSee('C11 · Garantía')
+            ->assertSee('0,0%')
+            ->assertSee('2 evaluaciones')
+            ->assertSee('1 auditoría excluida por versión anterior.');
+    }
+
+    public function test_dashboard_matrix_uses_national_and_resolved_zone_counts_without_averaging_percentages(): void
+    {
+        $viewer = User::factory()->create(['role' => User::ROLE_MANAGER, 'extra_role' => null]);
+        $this->grant($viewer);
+        $north = Zone::query()->create(['name' => 'Zona Matriz Norte']);
+        $south = Zone::query()->create(['name' => 'Zona Matriz Sur']);
+        $northDealership = Dealership::factory()->create(['zone_id' => $north->id]);
+        $southDealership = Dealership::factory()->create(['zone_id' => $south->id]);
+        $northCommercial = User::factory()->create(['salesforce_user_id' => 'SF-MATRIX-NORTH', 'dealership_id' => $northDealership->id]);
+        $southCommercial = User::factory()->create(['salesforce_user_id' => 'SF-MATRIX-SOUTH', 'dealership_id' => $southDealership->id]);
+
+        foreach ([
+            ['puid' => 'PUID-MATRIX-NORTH', 'employeeId' => $northCommercial->salesforce_user_id, 'status' => 'Cumple'],
+            ['puid' => 'PUID-MATRIX-SOUTH', 'employeeId' => $southCommercial->salesforce_user_id, 'status' => 'No cumple'],
+            ['puid' => 'PUID-MATRIX-UNRESOLVED', 'employeeId' => 'SF-MATRIX-UNKNOWN', 'status' => 'Cumple parcialmente'],
+        ] as $item) {
+            $transcription = $this->createTranscription($item['puid']);
+            EnreachCallAudit::query()->create([
+                'transcription_id' => $transcription->id,
+                'rules_version' => 'rules-matrix',
+                'audit_result' => [
+                    'attribution' => ['employeeId' => $item['employeeId']],
+                    'evaluation' => ['criterios' => [[
+                        'id' => 'C03',
+                        'nombre' => 'Criterio matriz',
+                        'bloque' => 'Bloque matriz',
+                        'valoracion' => $item['status'],
+                    ]]],
+                ],
+            ]);
+        }
+
+        $this->actingAs($viewer)->get(route('call-audits.dashboard'))
+            ->assertOk()
+            ->assertSee('Matriz de cumplimiento por zona')
+            ->assertSee('Zona Matriz Norte')
+            ->assertSee('Zona Matriz Sur')
+            ->assertSee('C03 · Criterio matriz')
+            ->assertSee('50,0%')
+            ->assertSee('100,0%')
+            ->assertSee('0,0%');
     }
 
     public function test_list_sorting_is_server_side_numeric_and_keeps_nulls_last(): void

@@ -3,8 +3,10 @@
 namespace App\Http\Controllers;
 
 use App\Models\EnreachCallAudit;
+use App\Models\Dealership;
 use App\Models\User;
 use App\Models\Zone;
+use Carbon\CarbonImmutable;
 use Illuminate\Support\Collection;
 use Illuminate\Http\Request;
 use Illuminate\Http\RedirectResponse;
@@ -14,6 +16,8 @@ use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Validator;
+use Illuminate\Validation\ValidationException;
 use Symfony\Component\HttpFoundation\StreamedResponse;
 use Illuminate\View\View;
 
@@ -35,6 +39,15 @@ class CallAuditController extends Controller
         'without_score',
         'passed',
         'failed',
+    ];
+
+    private const RANKING_SORTABLE_COLUMNS = [
+        'delegation' => 'Delegación',
+        'zone' => 'Zona',
+        'score' => 'Nota media',
+        'audits' => 'Auditorías',
+        'coverage' => 'Cobertura media',
+        'critical' => 'Críticos',
     ];
 
     public function index(Request $request): View|JsonResponse
@@ -73,9 +86,7 @@ class CallAuditController extends Controller
         $scoreFilter = (string) $request->query('score_filter', '');
         $scoreFilter = in_array($scoreFilter, self::SCORE_FILTERS, true) ? $scoreFilter : null;
 
-        $query = EnreachCallAudit::query()
-            ->join('enreach_call_transcriptions', 'enreach_call_transcriptions.id', '=', 'enreach_call_audits.transcription_id')
-            ->where('enreach_call_transcriptions.audited_by_ai', true)
+        $query = $this->baseAuditQuery()
             ->select([
                 'enreach_call_audits.id',
                 'enreach_call_audits.audit_result',
@@ -107,11 +118,11 @@ class CallAuditController extends Controller
         }
 
         if ($dateFrom !== null) {
-            $query->whereDate('enreach_call_audits.created_at', '>=', $dateFrom);
+            $query->where('enreach_call_audits.created_at', '>=', $this->auditDateBounds($dateFrom, $dateFrom)[0]);
         }
 
         if ($dateTo !== null) {
-            $query->whereDate('enreach_call_audits.created_at', '<=', $dateTo);
+            $query->where('enreach_call_audits.created_at', '<', $this->auditDateBounds($dateTo, $dateTo)[1]);
         }
 
         if ($puid !== null) {
@@ -185,6 +196,91 @@ class CallAuditController extends Controller
         }
 
         return view('call-audits.index', $viewData);
+    }
+
+    public function dashboard(Request $request): View|JsonResponse
+    {
+        $this->authorize($request);
+
+        [$dateFrom, $dateTo] = $this->dashboardDateRange($request);
+        $dateBounds = $this->auditDateBounds($dateFrom, $dateTo);
+        $query = $this->baseAuditQuery()
+            ->where('enreach_call_audits.created_at', '>=', $dateBounds[0])
+            ->where('enreach_call_audits.created_at', '<', $dateBounds[1]);
+        $zoneOptions = Zone::query()->orderBy('name')->pluck('name', 'id')->all();
+        $requestedZone = (string) $request->query('zone_id', '');
+        $zoneId = ctype_digit($requestedZone) && array_key_exists((int) $requestedZone, $zoneOptions)
+            ? (int) $requestedZone
+            : null;
+        $rankingSort = (string) $request->query('ranking_sort', 'score');
+        $rankingSort = array_key_exists($rankingSort, self::RANKING_SORTABLE_COLUMNS) ? $rankingSort : 'score';
+        $rankingDirection = strtolower((string) $request->query('ranking_direction', 'desc'));
+        $rankingDirection = in_array($rankingDirection, ['asc', 'desc'], true) ? $rankingDirection : 'desc';
+        $rankingExpanded = $request->boolean('ranking_expanded');
+
+        if ($zoneId !== null) {
+            $zoneSalesforceIds = $this->salesforceIdsForZone($zoneId);
+
+            if ($zoneSalesforceIds->isEmpty()) {
+                $query->whereRaw('1 = 0');
+            } else {
+                $query->whereIn(
+                    DB::raw($this->employeeIdExpression($query->getConnection()->getDriverName())),
+                    $zoneSalesforceIds->all(),
+                );
+            }
+        }
+
+        $driver = $query->getConnection()->getDriverName();
+        $coverageExpression = $this->coverageSortExpression($driver);
+        $requiresListeningExpression = $this->requiresListeningExpression($driver);
+        $summary = $query
+            ->selectRaw('AVG(enreach_call_audits.score) as average_score')
+            ->selectRaw('COUNT(enreach_call_audits.score) as computable_count')
+            ->selectRaw("AVG({$coverageExpression}) as average_coverage")
+            ->selectRaw("COUNT(CASE WHEN {$requiresListeningExpression} THEN 1 END) as critical_count")
+            ->first();
+
+        $viewData = [
+            'zoneOptions' => $zoneOptions,
+            'selectedZoneId' => $zoneId,
+            'zoneQuery' => array_filter([
+                'zone_id' => $zoneId,
+                'date_from' => $dateFrom,
+                'date_to' => $dateTo,
+            ], fn (mixed $value): bool => $value !== null && $value !== ''),
+            'dateFrom' => $dateFrom,
+            'dateTo' => $dateTo,
+            'dateMax' => CarbonImmutable::now(config('app.timezone', 'UTC'))->toDateString(),
+            'defaultDateFrom' => CarbonImmutable::now(config('app.timezone', 'UTC'))->startOfDay()->subDays(29)->toDateString(),
+            'defaultDateTo' => CarbonImmutable::now(config('app.timezone', 'UTC'))->toDateString(),
+            'territorialRows' => $this->territorialComparison($zoneOptions, $dateBounds),
+            'scoreEvolution' => $this->scoreEvolution($zoneOptions, $zoneId),
+            'criteriaCompliance' => $this->criteriaCompliance($zoneId, $dateBounds),
+            'criteriaMatrix' => $this->criteriaComplianceMatrix($zoneOptions, $dateBounds),
+            'delegationRankingRows' => $this->delegationRanking($zoneOptions, $zoneId, $rankingSort, $rankingDirection, $dateBounds),
+            'delegationRankingSort' => $rankingSort,
+            'delegationRankingDirection' => $rankingDirection,
+            'delegationRankingExpanded' => $rankingExpanded,
+            'averageScoreValue' => $summary?->average_score !== null ? (float) $summary->average_score : null,
+            'averageScore' => $summary?->average_score !== null
+                ? number_format((float) $summary->average_score, 1, ',', '.')
+                : '—',
+            'computableCount' => (int) ($summary?->computable_count ?? 0),
+            'averageCoverageValue' => $summary?->average_coverage !== null ? (float) $summary->average_coverage : null,
+            'averageCoverage' => $summary?->average_coverage !== null
+                ? number_format((float) $summary->average_coverage, 1, ',', '.') . '%'
+                : '—',
+            'criticalCount' => (int) ($summary?->critical_count ?? 0),
+        ];
+
+        if ($request->boolean('ajax')) {
+            return response()->json([
+                'html' => view('call-audits.partials.dashboard-summary', $viewData)->render(),
+            ]);
+        }
+
+        return view('call-audits.dashboard', $viewData);
     }
 
     public function show(Request $request, int $audit): View
@@ -387,6 +483,813 @@ class CallAuditController extends Controller
         abort_unless(app_user_has_admin_permission($request->user(), self::PERMISSION), 403);
     }
 
+    private function baseAuditQuery()
+    {
+        return EnreachCallAudit::query()
+            ->join('enreach_call_transcriptions', 'enreach_call_transcriptions.id', '=', 'enreach_call_audits.transcription_id')
+            ->where('enreach_call_transcriptions.audited_by_ai', true);
+    }
+
+    private function territorialComparison(array $zoneOptions, array $dateBounds): array
+    {
+        $users = User::query()
+            ->whereNotNull('salesforce_user_id')
+            ->where('salesforce_user_id', '<>', '')
+            ->whereNotNull('dealership_id')
+            ->whereHas('assignedDealership')
+            ->with('assignedDealership:id,zone_id')
+            ->get(['id', 'salesforce_user_id', 'dealership_id']);
+
+        $employeeZones = [];
+
+        foreach ($users as $user) {
+            $zoneId = $user->assignedDealership?->zone_id;
+            $employeeId = trim((string) $user->salesforce_user_id);
+
+            if ($zoneId === null || $employeeId === '' || ! array_key_exists((int) $zoneId, $zoneOptions)) {
+                continue;
+            }
+
+            $employeeZones[$employeeId][(int) $zoneId] = true;
+        }
+
+        $employeeToZone = collect($employeeZones)
+            ->filter(fn (array $zones): bool => count($zones) === 1)
+            ->map(fn (array $zones): int => (int) array_key_first($zones));
+
+        $statsByZone = [];
+        $employeeIds = $employeeToZone->keys()->all();
+
+        if ($employeeIds !== []) {
+            $query = $this->baseAuditQuery();
+            $query
+                ->where('enreach_call_audits.created_at', '>=', $dateBounds[0])
+                ->where('enreach_call_audits.created_at', '<', $dateBounds[1]);
+            $employeeExpression = $this->employeeIdExpression($query->getConnection()->getDriverName());
+            $stats = $query
+                ->whereNotNull('enreach_call_audits.score')
+                ->whereIn(DB::raw($employeeExpression), $employeeIds)
+                ->selectRaw($employeeExpression . ' as employee_id')
+                ->selectRaw('AVG(enreach_call_audits.score) as average_score')
+                ->selectRaw('COUNT(enreach_call_audits.score) as audit_count')
+                ->groupBy(DB::raw($employeeExpression))
+                ->get();
+
+            foreach ($stats as $stat) {
+                $employeeId = (string) $stat->employee_id;
+                $zoneId = $employeeToZone->get($employeeId);
+
+                if ($zoneId === null) {
+                    continue;
+                }
+
+                $statsByZone[$zoneId] = [
+                    'average_score' => (float) $stat->average_score,
+                    'audit_count' => (int) $stat->audit_count,
+                ];
+            }
+        }
+
+        $rows = collect($zoneOptions)
+            ->map(function (string $name, int|string $zoneId) use ($statsByZone): array {
+                $stats = $statsByZone[(int) $zoneId] ?? null;
+
+                return [
+                    'id' => (int) $zoneId,
+                    'name' => $name,
+                    'average_score' => $stats['average_score'] ?? null,
+                    'audit_count' => $stats['audit_count'] ?? 0,
+                ];
+            })
+            ->values()
+            ->all();
+
+        usort($rows, function (array $left, array $right): int {
+            $leftScore = $left['average_score'];
+            $rightScore = $right['average_score'];
+
+            if ($leftScore === null && $rightScore !== null) {
+                return 1;
+            }
+
+            if ($leftScore !== null && $rightScore === null) {
+                return -1;
+            }
+
+            if ($leftScore !== null && $rightScore !== null && $leftScore !== $rightScore) {
+                return $rightScore <=> $leftScore;
+            }
+
+            return strcasecmp($left['name'], $right['name']);
+        });
+
+        return $rows;
+    }
+
+    private function scoreEvolution(array $zoneOptions, ?int $selectedZoneId): array
+    {
+        $displayTimezone = config('app.timezone', 'UTC');
+        $storageTimezone = config('database.connections.enreach_ai.timezone', 'UTC');
+        $now = CarbonImmutable::now($displayTimezone);
+        $currentMonth = $now->startOfMonth();
+        $months = [];
+        $monthNames = [
+            1 => 'ene', 2 => 'feb', 3 => 'mar', 4 => 'abr', 5 => 'may', 6 => 'jun',
+            7 => 'jul', 8 => 'ago', 9 => 'sep', 10 => 'oct', 11 => 'nov', 12 => 'dic',
+        ];
+
+        for ($offset = 5; $offset >= 0; $offset--) {
+            $month = $currentMonth->subMonths($offset);
+            $months[] = [
+                'key' => $month->format('Y-m'),
+                'label' => $monthNames[(int) $month->format('n')] . ' ' . $month->format('Y'),
+                'in_progress' => $month->isSameMonth($currentMonth),
+            ];
+        }
+
+        $monthFrom = $currentMonth->subMonths(5)->toDateString();
+        $from = CarbonImmutable::createFromFormat('!Y-m-d', $monthFrom, $displayTimezone)
+            ->startOfDay()
+            ->setTimezone($storageTimezone);
+        $until = $now->setTimezone($storageTimezone);
+        $dateBounds = [$from->format('Y-m-d H:i:s'), $until->format('Y-m-d H:i:s')];
+        $monthKeys = array_fill_keys(array_column($months, 'key'), true);
+
+        $users = User::query()
+            ->whereNotNull('salesforce_user_id')
+            ->where('salesforce_user_id', '<>', '')
+            ->whereNotNull('dealership_id')
+            ->whereHas('assignedDealership')
+            ->with('assignedDealership:id,zone_id')
+            ->get(['id', 'salesforce_user_id', 'dealership_id']);
+
+        $employeeZones = [];
+
+        foreach ($users as $user) {
+            $employeeId = trim((string) $user->salesforce_user_id);
+            $zoneId = $user->assignedDealership?->zone_id;
+
+            if ($employeeId === '' || $zoneId === null || ! array_key_exists((int) $zoneId, $zoneOptions)) {
+                continue;
+            }
+
+            $employeeZones[$employeeId][(int) $zoneId] = true;
+        }
+
+        $employeeToZone = collect($employeeZones)
+            ->filter(fn (array $zones): bool => count($zones) === 1)
+            ->map(fn (array $zones): int => (int) array_key_first($zones));
+        $statsByMonth = [];
+
+        $query = $this->baseAuditQuery()
+            ->where('enreach_call_audits.created_at', '>=', $dateBounds[0])
+            ->where('enreach_call_audits.created_at', '<', $dateBounds[1]);
+        $driver = $query->getConnection()->getDriverName();
+        $employeeExpression = $this->employeeIdExpression($driver);
+        $monthExpression = $driver === 'pgsql'
+            ? "to_char(date_trunc('month', (enreach_call_audits.created_at AT TIME ZONE '" . str_replace("'", "''", $storageTimezone) . "') AT TIME ZONE '" . str_replace("'", "''", $displayTimezone) . "'), 'YYYY-MM')"
+            : "strftime('%Y-%m', enreach_call_audits.created_at)";
+
+        // The national series deliberately has no employee/zona restriction:
+        // unresolved territorial attribution must not turn a numeric score into
+        // a missing national value. The same aggregate also feeds resolved
+        // zone points below, avoiding one query per month or per zone.
+        $stats = $query
+            ->whereNotNull('enreach_call_audits.score')
+            ->selectRaw($monthExpression . ' as month_key')
+            ->selectRaw($employeeExpression . ' as employee_id')
+            ->selectRaw('SUM(enreach_call_audits.score) as score_sum')
+            ->selectRaw('COUNT(enreach_call_audits.score) as audit_count')
+            ->groupByRaw($monthExpression)
+            ->groupBy(DB::raw($employeeExpression))
+            ->get();
+
+        foreach ($stats as $stat) {
+            $monthKey = (string) $stat->month_key;
+            $employeeId = trim((string) ($stat->employee_id ?? ''));
+
+            if (! isset($monthKeys[$monthKey])) {
+                continue;
+            }
+
+            $scoreSum = (float) ($stat->score_sum ?? 0);
+            $auditCount = (int) $stat->audit_count;
+            $statsByMonth[$monthKey]['national_sum'] = ($statsByMonth[$monthKey]['national_sum'] ?? 0.0) + $scoreSum;
+            $statsByMonth[$monthKey]['national_count'] = ($statsByMonth[$monthKey]['national_count'] ?? 0) + $auditCount;
+
+            $zoneId = $employeeToZone->get($employeeId);
+
+            if ($zoneId === null) {
+                continue;
+            }
+
+            $statsByMonth[$monthKey]['zones'][$zoneId]['sum'] = ($statsByMonth[$monthKey]['zones'][$zoneId]['sum'] ?? 0.0) + $scoreSum;
+            $statsByMonth[$monthKey]['zones'][$zoneId]['count'] = ($statsByMonth[$monthKey]['zones'][$zoneId]['count'] ?? 0) + $auditCount;
+        }
+
+        $valuesFor = function (callable $getter) use ($months, $statsByMonth): array {
+            return array_map(function (array $month) use ($getter, $statsByMonth): array {
+                return $getter($statsByMonth[$month['key']] ?? null);
+            }, $months);
+        };
+
+        $nationalValues = $valuesFor(function (?array $stats): array {
+            $count = (int) (is_array($stats) ? ($stats['national_count'] ?? 0) : 0);
+
+            return [
+                'value' => $count > 0 ? (float) $stats['national_sum'] / $count : null,
+                'count' => $count,
+            ];
+        });
+        $selectedZoneName = $selectedZoneId !== null ? ($zoneOptions[$selectedZoneId] ?? null) : null;
+        $selectedValues = $selectedZoneId !== null
+            ? $valuesFor(function (?array $stats) use ($selectedZoneId): array {
+                $zoneStats = is_array($stats) ? ($stats['zones'][$selectedZoneId] ?? null) : null;
+                $count = (int) ($zoneStats['count'] ?? 0);
+
+                return [
+                    'value' => $count > 0 ? (float) $zoneStats['sum'] / $count : null,
+                    'count' => $count,
+                ];
+            })
+            : null;
+
+        return [
+            'months' => $months,
+            'national_label' => count($zoneOptions) === Zone::query()->count()
+                ? 'Media nacional'
+                : 'Media del ámbito visible',
+            'selected_zone_name' => $selectedZoneName,
+            'target' => array_map(fn (array $month): array => ['value' => 8.5, 'count' => null], $months),
+            'national' => $nationalValues,
+            'selected_zone' => $selectedValues,
+        ];
+    }
+
+    /**
+     * Aggregates the criterion evaluations without applying the global score
+     * filter. The PostgreSQL path expands and aggregates JSONB in the server;
+     * the SQLite branch is only a compatibility fallback for the test suite.
+     */
+    private function criteriaCompliance(?int $zoneId, array $dateBounds): array
+    {
+        $scope = $this->baseAuditQuery()
+            ->where('enreach_call_audits.created_at', '>=', $dateBounds[0])
+            ->where('enreach_call_audits.created_at', '<', $dateBounds[1]);
+
+        if ($zoneId !== null) {
+            $zoneSalesforceIds = $this->salesforceIdsForZone($zoneId);
+
+            if ($zoneSalesforceIds->isEmpty()) {
+                return [
+                    'version' => null,
+                    'excluded_audit_count' => 0,
+                    'blocks' => [],
+                ];
+            }
+
+            $scope->whereIn(
+                DB::raw($this->employeeIdExpression($scope->getConnection()->getDriverName())),
+                $zoneSalesforceIds->all(),
+            );
+        }
+
+        $driver = $scope->getConnection()->getDriverName();
+        $versionExpression = $driver === 'pgsql'
+            ? "COALESCE(NULLIF(BTRIM(enreach_call_audits.rules_version), ''), NULLIF(BTRIM(enreach_call_audits.audit_result->>'rulesVersion'), ''))"
+            : "COALESCE(NULLIF(TRIM(enreach_call_audits.rules_version), ''), NULLIF(TRIM(json_extract(enreach_call_audits.audit_result, '$.rulesVersion')), ''))";
+
+        $latestVersion = (clone $scope)
+            ->whereRaw("{$versionExpression} IS NOT NULL")
+            ->selectRaw("{$versionExpression} as rules_version")
+            ->orderByDesc('enreach_call_audits.created_at')
+            ->orderByDesc('enreach_call_audits.id')
+            ->first()?->rules_version;
+
+        if (! is_string($latestVersion) || trim($latestVersion) === '') {
+            return [
+                'version' => null,
+                'excluded_audit_count' => 0,
+                'blocks' => [],
+            ];
+        }
+
+        $excludedAuditCount = (clone $scope)
+            ->whereNotNull('enreach_call_audits.audit_result')
+            ->whereRaw("{$versionExpression} IS NOT NULL AND {$versionExpression} <> ?", [$latestVersion])
+            ->distinct('enreach_call_audits.id')
+            ->count('enreach_call_audits.id');
+
+        $rows = $driver === 'pgsql'
+            ? $this->criteriaComplianceFromPostgres($scope, $versionExpression, $latestVersion)
+            : $this->criteriaComplianceFromFallback($scope, $versionExpression, $latestVersion);
+
+        $blocks = [];
+
+        foreach ($rows as $row) {
+            $blockName = trim((string) ($row['block_name'] ?? ''));
+            $blockKey = $blockName !== '' ? $blockName : '__without_block__';
+
+            if (! isset($blocks[$blockKey])) {
+                $blocks[$blockKey] = [
+                    'name' => $blockName,
+                    'order' => (int) ($row['criterion_order'] ?? 0),
+                    'criteria' => [],
+                ];
+            }
+
+            $applicableCount = (int) ($row['cumple_count'] ?? 0)
+                + (int) ($row['partial_count'] ?? 0)
+                + (int) ($row['no_cumple_count'] ?? 0);
+
+            $blocks[$blockKey]['criteria'][] = [
+                'id' => (string) ($row['criterion_id'] ?? ''),
+                'name' => (string) ($row['criterion_name'] ?: ($row['criterion_id'] ?? '')),
+                'order' => (int) ($row['criterion_order'] ?? 0),
+                'percentage' => $applicableCount > 0
+                    ? ((int) ($row['cumple_count'] ?? 0) * 100 + (int) ($row['partial_count'] ?? 0) * 50) / $applicableCount
+                    : null,
+                'evaluation_count' => $applicableCount,
+                'counts' => [
+                    'cumple' => (int) ($row['cumple_count'] ?? 0),
+                    'parcial' => (int) ($row['partial_count'] ?? 0),
+                    'no_cumple' => (int) ($row['no_cumple_count'] ?? 0),
+                    'no_aplicable' => (int) ($row['na_count'] ?? 0),
+                    'no_evaluable' => (int) ($row['ne_count'] ?? 0),
+                ],
+            ];
+        }
+
+        uasort($blocks, fn (array $left, array $right): int => $left['order'] <=> $right['order']);
+
+        foreach ($blocks as &$block) {
+            usort($block['criteria'], fn (array $left, array $right): int => $left['order'] <=> $right['order']);
+        }
+        unset($block);
+
+        return [
+            'version' => $latestVersion,
+            'excluded_audit_count' => $excludedAuditCount,
+            'blocks' => array_values($blocks),
+        ];
+    }
+
+    private function criteriaComplianceFromPostgres($scope, string $versionExpression, string $version): array
+    {
+        $criterionNameExpression = "COALESCE(NULLIF(criterion.value->>'nombre', ''), NULLIF(criterion.value->>'name', ''), NULLIF(score_criterion.value->>'nombre', ''), NULLIF(score_criterion.value->>'name', ''), criterion.value->>'id')";
+        $blockExpression = "COALESCE(NULLIF(criterion.value->>'bloque', ''), NULLIF(criterion.value->>'grupo', ''), NULLIF(criterion.value->>'categoria', ''), NULLIF(criterion.value->>'seccion', ''), NULLIF(criterion.value->>'block', ''), NULLIF(criterion.value->>'group', ''), NULLIF(criterion.value->'bloque'->>'nombre', ''), NULLIF(score_criterion.value->>'bloque', ''), NULLIF(score_criterion.value->>'grupo', ''), NULLIF(score_criterion.value->>'categoria', ''), NULLIF(score_criterion.value->>'seccion', ''), NULLIF(score_criterion.value->'bloque'->>'nombre', ''))";
+
+        $expanded = $scope
+            ->crossJoin(DB::raw("LATERAL jsonb_array_elements(COALESCE(enreach_call_audits.audit_result->'evaluation'->'criterios', '[]'::jsonb)) WITH ORDINALITY AS criterion(value, position)"))
+            ->leftJoin(DB::raw("LATERAL jsonb_array_elements(COALESCE(enreach_call_audits.audit_result->'score'->'criterios', '[]'::jsonb)) AS score_criterion(value)"), function ($join): void {
+                $join->on(DB::raw("score_criterion.value->>'id'"), '=', DB::raw("criterion.value->>'id'"));
+            })
+            ->whereRaw("{$versionExpression} = ?", [$version])
+            ->selectRaw('enreach_call_audits.id as audit_id')
+            ->selectRaw("criterion.value->>'id' as criterion_id")
+            ->selectRaw("{$criterionNameExpression} as criterion_name")
+            ->selectRaw("{$blockExpression} as block_name")
+            ->selectRaw("criterion.value->>'valoracion' as status")
+            ->selectRaw('criterion.position as criterion_order')
+            ->selectRaw("ROW_NUMBER() OVER (PARTITION BY enreach_call_audits.id, criterion.value->>'id' ORDER BY criterion.position) as criterion_rank");
+
+        $query = $scope->getConnection()->query()
+            ->fromSub($expanded, 'criteria')
+            ->where('criterion_rank', 1)
+            ->select('criterion_id', 'criterion_name', 'block_name')
+            ->selectRaw('MIN(criterion_order) as criterion_order')
+            ->selectRaw("COUNT(CASE WHEN status = 'Cumple' THEN audit_id END) as cumple_count")
+            ->selectRaw("COUNT(CASE WHEN status = 'Cumple parcialmente' THEN audit_id END) as partial_count")
+            ->selectRaw("COUNT(CASE WHEN status = 'No cumple' THEN audit_id END) as no_cumple_count")
+            ->selectRaw("COUNT(CASE WHEN status = 'N/A' THEN audit_id END) as na_count")
+            ->selectRaw("COUNT(CASE WHEN status = 'N/E' THEN audit_id END) as ne_count")
+            ->groupBy('criterion_id', 'criterion_name', 'block_name')
+            ->orderBy('criterion_order');
+
+        return $query->get()->map(fn ($row): array => (array) $row)->all();
+    }
+
+    private function criteriaComplianceMatrix(array $zoneOptions, array $dateBounds): array
+    {
+        $scope = $this->baseAuditQuery()
+            ->where('enreach_call_audits.created_at', '>=', $dateBounds[0])
+            ->where('enreach_call_audits.created_at', '<', $dateBounds[1]);
+        $driver = $scope->getConnection()->getDriverName();
+        $versionExpression = $driver === 'pgsql'
+            ? "COALESCE(NULLIF(BTRIM(enreach_call_audits.rules_version), ''), NULLIF(BTRIM(enreach_call_audits.audit_result->>'rulesVersion'), ''))"
+            : "COALESCE(NULLIF(TRIM(enreach_call_audits.rules_version), ''), NULLIF(TRIM(json_extract(enreach_call_audits.audit_result, '$.rulesVersion')), ''))";
+        $latestVersion = (clone $scope)
+            ->whereRaw("{$versionExpression} IS NOT NULL")
+            ->selectRaw("{$versionExpression} as rules_version")
+            ->orderByDesc('enreach_call_audits.created_at')
+            ->orderByDesc('enreach_call_audits.id')
+            ->first()?->rules_version;
+
+        if (! is_string($latestVersion) || trim($latestVersion) === '') {
+            return ['version' => null, 'excluded_audit_count' => 0, 'blocks' => []];
+        }
+
+        $excludedAuditCount = (clone $scope)
+            ->whereNotNull('enreach_call_audits.audit_result')
+            ->whereRaw("{$versionExpression} IS NOT NULL AND {$versionExpression} <> ?", [$latestVersion])
+            ->distinct('enreach_call_audits.id')
+            ->count('enreach_call_audits.id');
+
+        $rows = $driver === 'pgsql'
+            ? $this->criteriaMatrixRowsFromPostgres($scope, $versionExpression, $latestVersion)
+            : $this->criteriaMatrixRowsFromFallback($scope, $versionExpression, $latestVersion);
+
+        $employeeZones = [];
+        $users = User::query()
+            ->whereNotNull('salesforce_user_id')
+            ->where('salesforce_user_id', '<>', '')
+            ->whereNotNull('dealership_id')
+            ->whereHas('assignedDealership')
+            ->with('assignedDealership:id,zone_id')
+            ->get(['id', 'salesforce_user_id', 'dealership_id']);
+
+        foreach ($users as $user) {
+            $employeeId = trim((string) $user->salesforce_user_id);
+            $assignedZoneId = $user->assignedDealership?->zone_id;
+
+            if ($employeeId === '' || $assignedZoneId === null || ! array_key_exists((int) $assignedZoneId, $zoneOptions)) {
+                continue;
+            }
+
+            $employeeZones[$employeeId][(int) $assignedZoneId] = true;
+        }
+
+        $employeeToZone = collect($employeeZones)
+            ->filter(fn (array $zones): bool => count($zones) === 1)
+            ->map(fn (array $zones): int => (int) array_key_first($zones));
+        $criteria = [];
+
+        foreach ($rows as $row) {
+            $criterionId = (string) ($row['criterion_id'] ?? '');
+            $blockName = trim((string) ($row['block_name'] ?? ''));
+            $key = $criterionId . '|' . $blockName;
+
+            if ($criterionId === '') {
+                continue;
+            }
+
+            if (! isset($criteria[$key])) {
+                $criteria[$key] = [
+                    'id' => $criterionId,
+                    'name' => (string) ($row['criterion_name'] ?: $criterionId),
+                    'block' => $blockName,
+                    'order' => (int) ($row['criterion_order'] ?? 0),
+                    'national' => $this->emptyCriteriaCounts(),
+                    'zones' => [],
+                ];
+            }
+
+            $employeeId = trim((string) ($row['employee_id'] ?? ''));
+            $this->addCriteriaCounts($criteria[$key]['national'], $row);
+            $resolvedZone = $employeeToZone->get($employeeId);
+
+            if ($resolvedZone !== null) {
+                $criteria[$key]['zones'][$resolvedZone] ??= $this->emptyCriteriaCounts();
+                $this->addCriteriaCounts($criteria[$key]['zones'][$resolvedZone], $row);
+            }
+        }
+
+        $blocks = [];
+
+        foreach ($criteria as $criterion) {
+            $blockKey = $criterion['block'] !== '' ? $criterion['block'] : '__without_block__';
+            $blocks[$blockKey] ??= [
+                'name' => $criterion['block'],
+                'order' => $criterion['order'],
+                'criteria' => [],
+            ];
+            $blocks[$blockKey]['order'] = min($blocks[$blockKey]['order'], $criterion['order']);
+            $blocks[$blockKey]['criteria'][] = [
+                'id' => $criterion['id'],
+                'name' => $criterion['name'],
+                'order' => $criterion['order'],
+                'cells' => [
+                    'national' => $this->criteriaCell($criterion['national']),
+                    'zones' => collect($criterion['zones'])->mapWithKeys(fn (array $counts, int|string $zoneId): array => [(string) $zoneId => $this->criteriaCell($counts)])->all(),
+                ],
+            ];
+        }
+
+        uasort($blocks, fn (array $left, array $right): int => $left['order'] <=> $right['order']);
+        foreach ($blocks as &$block) {
+            usort($block['criteria'], fn (array $left, array $right): int => $left['order'] <=> $right['order']);
+        }
+        unset($block);
+
+        return [
+            'version' => $latestVersion,
+            'excluded_audit_count' => $excludedAuditCount,
+            'blocks' => array_values($blocks),
+            'zones' => collect($zoneOptions)->map(fn (string $name, int|string $id): array => ['id' => (int) $id, 'name' => $name])->values()->all(),
+            'national_label' => count($zoneOptions) === Zone::query()->count() ? 'Nacional' : 'Ámbito visible',
+        ];
+    }
+
+    private function criteriaMatrixRowsFromPostgres($scope, string $versionExpression, string $version): array
+    {
+        $criterionNameExpression = "COALESCE(NULLIF(criterion.value->>'nombre', ''), NULLIF(criterion.value->>'name', ''), NULLIF(score_criterion.value->>'nombre', ''), NULLIF(score_criterion.value->>'name', ''), criterion.value->>'id')";
+        $blockExpression = "COALESCE(NULLIF(criterion.value->>'bloque', ''), NULLIF(criterion.value->>'grupo', ''), NULLIF(criterion.value->>'categoria', ''), NULLIF(criterion.value->>'seccion', ''), NULLIF(criterion.value->>'block', ''), NULLIF(criterion.value->>'group', ''), NULLIF(criterion.value->'bloque'->>'nombre', ''), NULLIF(score_criterion.value->>'bloque', ''), NULLIF(score_criterion.value->>'grupo', ''), NULLIF(score_criterion.value->>'categoria', ''), NULLIF(score_criterion.value->>'seccion', ''), NULLIF(score_criterion.value->'bloque'->>'nombre', ''))";
+        $employeeExpression = $this->employeeIdExpression('pgsql');
+        $expanded = $scope
+            ->crossJoin(DB::raw("LATERAL jsonb_array_elements(COALESCE(enreach_call_audits.audit_result->'evaluation'->'criterios', '[]'::jsonb)) WITH ORDINALITY AS criterion(value, position)"))
+            ->leftJoin(DB::raw("LATERAL jsonb_array_elements(COALESCE(enreach_call_audits.audit_result->'score'->'criterios', '[]'::jsonb)) AS score_criterion(value)"), function ($join): void {
+                $join->on(DB::raw("score_criterion.value->>'id'"), '=', DB::raw("criterion.value->>'id'"));
+            })
+            ->whereRaw("{$versionExpression} = ?", [$version])
+            ->selectRaw('enreach_call_audits.id as audit_id')
+            ->selectRaw("{$employeeExpression} as employee_id")
+            ->selectRaw("criterion.value->>'id' as criterion_id")
+            ->selectRaw("{$criterionNameExpression} as criterion_name")
+            ->selectRaw("{$blockExpression} as block_name")
+            ->selectRaw("criterion.value->>'valoracion' as status")
+            ->selectRaw('criterion.position as criterion_order')
+            ->selectRaw("ROW_NUMBER() OVER (PARTITION BY enreach_call_audits.id, criterion.value->>'id' ORDER BY criterion.position) as criterion_rank");
+
+        return $scope->getConnection()->query()
+            ->fromSub($expanded, 'criteria')
+            ->where('criterion_rank', 1)
+            ->select('employee_id', 'criterion_id', 'criterion_name', 'block_name')
+            ->selectRaw('MIN(criterion_order) as criterion_order')
+            ->selectRaw("COUNT(CASE WHEN status = 'Cumple' THEN audit_id END) as cumple_count")
+            ->selectRaw("COUNT(CASE WHEN status = 'Cumple parcialmente' THEN audit_id END) as partial_count")
+            ->selectRaw("COUNT(CASE WHEN status = 'No cumple' THEN audit_id END) as no_cumple_count")
+            ->selectRaw("COUNT(CASE WHEN status = 'N/A' THEN audit_id END) as na_count")
+            ->selectRaw("COUNT(CASE WHEN status = 'N/E' THEN audit_id END) as ne_count")
+            ->groupBy('employee_id', 'criterion_id', 'criterion_name', 'block_name')
+            ->orderBy('criterion_order')
+            ->get()
+            ->map(fn ($row): array => (array) $row)
+            ->all();
+    }
+
+    private function criteriaMatrixRowsFromFallback($scope, string $versionExpression, string $version): array
+    {
+        $rows = [];
+
+        foreach ((clone $scope)->whereRaw("{$versionExpression} = ?", [$version])->get(['enreach_call_audits.audit_result']) as $audit) {
+            $result = is_array($audit->audit_result) ? $audit->audit_result : [];
+            $scoreCriteria = collect($result['score']['criterios'] ?? [])->filter(fn (mixed $item): bool => is_array($item) && isset($item['id']))->keyBy(fn (array $item): string => (string) $item['id']);
+            $seen = [];
+            $evaluationCriteria = $result['evaluation']['criterios'] ?? [];
+
+            if (! is_array($evaluationCriteria)) {
+                continue;
+            }
+
+            foreach (array_values($evaluationCriteria) as $position => $criterion) {
+                if (! is_array($criterion) || ! isset($criterion['id']) || isset($seen[(string) $criterion['id']])) {
+                    continue;
+                }
+
+                $seen[(string) $criterion['id']] = true;
+                $metadata = $scoreCriteria->get((string) $criterion['id'], []);
+                $key = trim((string) $criterion['id']) . '|' . trim((string) ($criterion['bloque'] ?? $criterion['grupo'] ?? $criterion['categoria'] ?? $criterion['seccion'] ?? $metadata['bloque'] ?? '')) . '|' . trim((string) ($result['attribution']['employeeId'] ?? ''));
+                $rows[$key] ??= [
+                    'employee_id' => trim((string) ($result['attribution']['employeeId'] ?? '')),
+                    'criterion_id' => (string) $criterion['id'],
+                    'criterion_name' => (string) ($criterion['nombre'] ?? $criterion['name'] ?? $metadata['nombre'] ?? $metadata['name'] ?? $criterion['id']),
+                    'block_name' => (string) ($criterion['bloque'] ?? $criterion['grupo'] ?? $criterion['categoria'] ?? $criterion['seccion'] ?? $metadata['bloque'] ?? ''),
+                    'criterion_order' => $position + 1,
+                    'cumple_count' => 0, 'partial_count' => 0, 'no_cumple_count' => 0, 'na_count' => 0, 'ne_count' => 0,
+                ];
+                $status = $criterion['valoracion'] ?? null;
+                if ($status === 'Cumple') $rows[$key]['cumple_count']++;
+                elseif ($status === 'Cumple parcialmente') $rows[$key]['partial_count']++;
+                elseif ($status === 'No cumple') $rows[$key]['no_cumple_count']++;
+                elseif ($status === 'N/A') $rows[$key]['na_count']++;
+                elseif ($status === 'N/E') $rows[$key]['ne_count']++;
+            }
+        }
+
+        return array_values($rows);
+    }
+
+    private function emptyCriteriaCounts(): array
+    {
+        return ['cumple_count' => 0, 'partial_count' => 0, 'no_cumple_count' => 0, 'na_count' => 0, 'ne_count' => 0];
+    }
+
+    private function addCriteriaCounts(array &$target, array $row): void
+    {
+        foreach (array_keys($this->emptyCriteriaCounts()) as $key) {
+            $target[$key] = ($target[$key] ?? 0) + (int) ($row[$key] ?? 0);
+        }
+    }
+
+    private function criteriaCell(array $counts): array
+    {
+        $evaluables = (int) ($counts['cumple_count'] ?? 0) + (int) ($counts['partial_count'] ?? 0) + (int) ($counts['no_cumple_count'] ?? 0);
+
+        return [
+            'percentage' => $evaluables > 0
+                ? ((int) ($counts['cumple_count'] ?? 0) * 100 + (int) ($counts['partial_count'] ?? 0) * 50) / $evaluables
+                : null,
+            'evaluation_count' => $evaluables,
+            'counts' => [
+                'cumple' => (int) ($counts['cumple_count'] ?? 0),
+                'parcial' => (int) ($counts['partial_count'] ?? 0),
+                'no_cumple' => (int) ($counts['no_cumple_count'] ?? 0),
+                'no_aplicable' => (int) ($counts['na_count'] ?? 0),
+                'no_evaluable' => (int) ($counts['ne_count'] ?? 0),
+            ],
+        ];
+    }
+
+    private function criteriaComplianceFromFallback($scope, string $versionExpression, string $version): array
+    {
+        $rows = [];
+
+        foreach ((clone $scope)->whereRaw("{$versionExpression} = ?", [$version])->get(['enreach_call_audits.id', 'enreach_call_audits.audit_result']) as $audit) {
+            $result = is_array($audit->audit_result) ? $audit->audit_result : [];
+            $criteria = $result['evaluation']['criterios'] ?? [];
+            $scoreCriteria = collect($result['score']['criterios'] ?? [])
+                ->filter(fn (mixed $criterion): bool => is_array($criterion) && isset($criterion['id']))
+                ->keyBy(fn (array $criterion): string => (string) $criterion['id']);
+
+            if (! is_array($criteria)) {
+                continue;
+            }
+
+            $seen = [];
+
+            foreach (array_values($criteria) as $position => $criterion) {
+                if (! is_array($criterion) || ! isset($criterion['id']) || isset($seen[(string) $criterion['id']])) {
+                    continue;
+                }
+
+                $seen[(string) $criterion['id']] = true;
+                $status = $criterion['valoracion'] ?? null;
+                $metadata = $scoreCriteria->get((string) $criterion['id'], []);
+                $row = [
+                    'criterion_id' => (string) $criterion['id'],
+                    'criterion_name' => (string) ($criterion['nombre'] ?? $criterion['name'] ?? $metadata['nombre'] ?? $metadata['name'] ?? $criterion['id']),
+                    'block_name' => (string) ($criterion['bloque'] ?? $criterion['grupo'] ?? $criterion['categoria'] ?? $criterion['seccion'] ?? $criterion['block'] ?? $criterion['group'] ?? $metadata['bloque'] ?? $metadata['grupo'] ?? $metadata['categoria'] ?? $metadata['seccion'] ?? ''),
+                    'criterion_order' => $position + 1,
+                    'cumple_count' => 0,
+                    'partial_count' => 0,
+                    'no_cumple_count' => 0,
+                    'na_count' => 0,
+                    'ne_count' => 0,
+                ];
+                $key = $row['criterion_id'] . '|' . $row['block_name'];
+
+                if (! isset($rows[$key])) {
+                    $rows[$key] = $row;
+                }
+
+                if ($status === 'Cumple') {
+                    $rows[$key]['cumple_count']++;
+                } elseif ($status === 'Cumple parcialmente') {
+                    $rows[$key]['partial_count']++;
+                } elseif ($status === 'No cumple') {
+                    $rows[$key]['no_cumple_count']++;
+                } elseif ($status === 'N/A') {
+                    $rows[$key]['na_count']++;
+                } elseif ($status === 'N/E') {
+                    $rows[$key]['ne_count']++;
+                }
+            }
+        }
+
+        return array_values($rows);
+    }
+
+    private function delegationRanking(array $zoneOptions, ?int $zoneId, string $sort, string $direction, array $dateBounds): array
+    {
+        $dealershipQuery = Dealership::query()
+            ->when($zoneId !== null, fn ($query) => $query->where('zone_id', $zoneId))
+            ->orderBy('name')
+            ->orderBy('id');
+        $dealerships = $dealershipQuery->get(['id', 'name', 'zone_id']);
+
+        $users = User::query()
+            ->whereNotNull('salesforce_user_id')
+            ->where('salesforce_user_id', '<>', '')
+            ->whereNotNull('dealership_id')
+            ->when($zoneId !== null, fn ($query) => $query->whereHas('assignedDealership', fn ($dealershipQuery) => $dealershipQuery->where('zone_id', $zoneId)))
+            ->with('assignedDealership:id,zone_id')
+            ->get(['id', 'salesforce_user_id', 'dealership_id']);
+
+        $employeeDealerships = [];
+
+        foreach ($users as $user) {
+            $employeeId = trim((string) $user->salesforce_user_id);
+            $dealershipId = $user->dealership_id;
+
+            if ($employeeId === '' || $dealershipId === null || $user->assignedDealership === null) {
+                continue;
+            }
+
+            $employeeDealerships[$employeeId][(int) $dealershipId] = true;
+        }
+
+        $employeeToDealership = collect($employeeDealerships)
+            ->filter(fn (array $dealershipIds): bool => count($dealershipIds) === 1)
+            ->map(fn (array $dealershipIds): int => (int) array_key_first($dealershipIds));
+        $statsByDealership = [];
+        $employeeIds = $employeeToDealership->keys()->all();
+
+        if ($employeeIds !== []) {
+            $query = $this->baseAuditQuery();
+            $query
+                ->where('enreach_call_audits.created_at', '>=', $dateBounds[0])
+                ->where('enreach_call_audits.created_at', '<', $dateBounds[1]);
+            $driver = $query->getConnection()->getDriverName();
+            $employeeExpression = $this->employeeIdExpression($driver);
+            $coverageExpression = $this->coverageSortExpression($driver);
+            $requiresListeningExpression = $this->requiresListeningExpression($driver);
+            $stats = $query
+                ->whereIn(DB::raw($employeeExpression), $employeeIds)
+                ->selectRaw($employeeExpression . ' as employee_id')
+                ->selectRaw('COUNT(*) as audit_count')
+                ->selectRaw('SUM(enreach_call_audits.score) as score_sum')
+                ->selectRaw('COUNT(enreach_call_audits.score) as score_count')
+                ->selectRaw("SUM(CASE WHEN {$coverageExpression} IS NULL THEN 0 ELSE {$coverageExpression} END) as coverage_sum")
+                ->selectRaw("COUNT({$coverageExpression}) as coverage_count")
+                ->selectRaw("COUNT(CASE WHEN {$requiresListeningExpression} THEN 1 END) as critical_count")
+                ->groupBy(DB::raw($employeeExpression))
+                ->get();
+
+            foreach ($stats as $stat) {
+                $employeeId = (string) $stat->employee_id;
+                $dealershipId = $employeeToDealership->get($employeeId);
+
+                if ($dealershipId === null) {
+                    continue;
+                }
+
+                if (! isset($statsByDealership[$dealershipId])) {
+                    $statsByDealership[$dealershipId] = [
+                        'audit_count' => 0,
+                        'score_sum' => 0.0,
+                        'score_count' => 0,
+                        'coverage_sum' => 0.0,
+                        'coverage_count' => 0,
+                        'critical_count' => 0,
+                    ];
+                }
+
+                $statsByDealership[$dealershipId]['audit_count'] += (int) $stat->audit_count;
+                $statsByDealership[$dealershipId]['score_sum'] += (float) ($stat->score_sum ?? 0);
+                $statsByDealership[$dealershipId]['score_count'] += (int) $stat->score_count;
+                $statsByDealership[$dealershipId]['coverage_sum'] += (float) ($stat->coverage_sum ?? 0);
+                $statsByDealership[$dealershipId]['coverage_count'] += (int) $stat->coverage_count;
+                $statsByDealership[$dealershipId]['critical_count'] += (int) $stat->critical_count;
+            }
+        }
+
+        $rows = $dealerships->map(function (Dealership $dealership) use ($statsByDealership, $zoneOptions): array {
+            $stats = $statsByDealership[$dealership->id] ?? [
+                'audit_count' => 0,
+                'score_sum' => 0.0,
+                'score_count' => 0,
+                'coverage_sum' => 0.0,
+                'coverage_count' => 0,
+                'critical_count' => 0,
+            ];
+
+            return [
+                'id' => (int) $dealership->id,
+                'delegation' => (string) $dealership->name,
+                'zone' => $zoneOptions[(int) $dealership->zone_id] ?? 'Sin zona',
+                'score' => $stats['score_count'] > 0 ? $stats['score_sum'] / $stats['score_count'] : null,
+                'audit_count' => $stats['audit_count'],
+                'coverage' => $stats['coverage_count'] > 0 ? $stats['coverage_sum'] / $stats['coverage_count'] : null,
+                'critical_count' => $stats['critical_count'],
+            ];
+        })->values()->all();
+
+        usort($rows, function (array $left, array $right) use ($sort, $direction): int {
+            $leftValue = $left[$sort === 'delegation' ? 'delegation' : ($sort === 'zone' ? 'zone' : ($sort === 'audits' ? 'audit_count' : ($sort === 'critical' ? 'critical_count' : $sort)))];
+            $rightValue = $right[$sort === 'delegation' ? 'delegation' : ($sort === 'zone' ? 'zone' : ($sort === 'audits' ? 'audit_count' : ($sort === 'critical' ? 'critical_count' : $sort)))];
+            $leftMissing = $leftValue === null;
+            $rightMissing = $rightValue === null;
+
+            if ($leftMissing !== $rightMissing) {
+                return $leftMissing ? 1 : -1;
+            }
+
+            if ($leftValue !== $rightValue) {
+                $comparison = is_string($leftValue) || is_string($rightValue)
+                    ? strcasecmp((string) $leftValue, (string) $rightValue)
+                    : ($leftValue <=> $rightValue);
+
+                return $direction === 'asc' ? $comparison : -$comparison;
+            }
+
+            $nameComparison = strcasecmp($left['delegation'], $right['delegation']);
+
+            return $nameComparison !== 0 ? $nameComparison : ($left['id'] <=> $right['id']);
+        });
+
+        return $rows;
+    }
+
     private function commercialUsersFor(Collection $audits): array
     {
         $employeeIds = $audits
@@ -410,14 +1313,29 @@ class CallAuditController extends Controller
 
     private function salesforceIdsForZone(int $zoneId): Collection
     {
-        return User::query()
-            ->whereHas('assignedDealership', fn ($query) => $query->where('zone_id', $zoneId))
+        $users = User::query()
             ->whereNotNull('salesforce_user_id')
             ->where('salesforce_user_id', '<>', '')
-            ->pluck('salesforce_user_id')
-            ->map(fn (mixed $salesforceId): string => (string) $salesforceId)
-            ->filter()
-            ->unique()
+            ->whereNotNull('dealership_id')
+            ->whereHas('assignedDealership')
+            ->with('assignedDealership:id,zone_id')
+            ->get(['id', 'salesforce_user_id', 'dealership_id']);
+        $employeeZones = [];
+
+        foreach ($users as $user) {
+            $employeeId = trim((string) $user->salesforce_user_id);
+            $assignedZoneId = $user->assignedDealership?->zone_id;
+
+            if ($employeeId === '' || $assignedZoneId === null) {
+                continue;
+            }
+
+            $employeeZones[$employeeId][(int) $assignedZoneId] = true;
+        }
+
+        return collect($employeeZones)
+            ->filter(fn (array $zones): bool => count($zones) === 1 && isset($zones[$zoneId]))
+            ->keys()
             ->values();
     }
 
@@ -467,6 +1385,60 @@ class CallAuditController extends Controller
             ])
             ->sortBy('label')
             ->all();
+    }
+
+    private function dashboardDateRange(Request $request): array
+    {
+        $timezone = config('app.timezone', 'UTC');
+        $today = CarbonImmutable::now($timezone)->startOfDay();
+        $defaults = [
+            'date_from' => $today->subDays(29)->toDateString(),
+            'date_to' => $today->toDateString(),
+        ];
+        $values = [
+            'date_from' => $request->query('date_from', $defaults['date_from']),
+            'date_to' => $request->query('date_to', $defaults['date_to']),
+        ];
+        $validator = Validator::make($values, [
+            'date_from' => ['required', 'date_format:Y-m-d'],
+            'date_to' => ['required', 'date_format:Y-m-d', 'before_or_equal:' . $today->toDateString()],
+        ], [
+            'date_from.required' => 'Indica una fecha de inicio.',
+            'date_to.required' => 'Indica una fecha de fin.',
+            '*.date_format' => 'Usa una fecha válida con formato AAAA-MM-DD.',
+            'date_to.before_or_equal' => 'La fecha Hasta no puede ser posterior a hoy.',
+        ]);
+
+        $validator->after(function ($validator) use ($values): void {
+            if ($validator->errors()->isNotEmpty()) {
+                return;
+            }
+
+            if ($values['date_to'] < $values['date_from']) {
+                $validator->errors()->add('date_to', 'La fecha Hasta no puede ser anterior a Desde.');
+            }
+        });
+
+        if ($validator->fails()) {
+            throw new ValidationException($validator);
+        }
+
+        return [$values['date_from'], $values['date_to']];
+    }
+
+    private function auditDateBounds(string $dateFrom, string $dateTo): array
+    {
+        $displayTimezone = config('app.timezone', 'UTC');
+        $storageTimezone = config('database.connections.enreach_ai.timezone', 'UTC');
+        $from = CarbonImmutable::createFromFormat('!Y-m-d', $dateFrom, $displayTimezone)
+            ->startOfDay()
+            ->setTimezone($storageTimezone);
+        $until = CarbonImmutable::createFromFormat('!Y-m-d', $dateTo, $displayTimezone)
+            ->addDay()
+            ->startOfDay()
+            ->setTimezone($storageTimezone);
+
+        return [$from->format('Y-m-d H:i:s'), $until->format('Y-m-d H:i:s')];
     }
 
     private function validDate(mixed $value): ?string
