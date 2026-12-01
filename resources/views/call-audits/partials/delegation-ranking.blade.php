@@ -20,7 +20,7 @@
             <table class="min-w-[760px] w-full divide-y divide-gray-100 text-left text-sm">
                 <thead class="bg-gray-50 text-xs font-semibold uppercase tracking-wide text-gray-500">
                     <tr>
-                        @foreach (['delegation' => 'Delegación', 'zone' => 'Zona', 'score' => 'Nota media', 'audits' => 'Auditorías', 'coverage' => 'Cobertura media', 'critical' => 'Críticos'] as $column => $label)
+                        @foreach (['delegation' => 'Delegación', 'zone' => 'Zona', 'score' => 'Nota media', 'audits' => 'Auditorías totales', 'coverage' => 'Cobertura media', 'critical' => 'Críticos'] as $column => $label)
                             @php
                                 $isActive = $delegationRankingSort === $column;
                                 $nextDirection = $isActive && $delegationRankingDirection === 'asc' ? 'desc' : 'asc';
@@ -48,7 +48,7 @@
                             $scoreLabel = $row['score'] === null ? 'Sin nota' : number_format((float) $row['score'], 1, ',', '.') . '/10';
                             $coverageLabel = $row['coverage'] === null ? 'Sin datos' : number_format((float) $row['coverage'], 1, ',', '.') . '%';
                             $isExtra = ! $delegationRankingExpanded && $index >= 10;
-                            $tooltip = $row['delegation'] . ' · ' . $row['zone'] . ' · Nota: ' . $scoreLabel . ' · Auditorías: ' . $row['audit_count'] . ' · Cobertura: ' . $coverageLabel . ' · Críticos: ' . $row['critical_count'];
+                            $tooltip = $row['delegation'] . ' · ' . $row['zone'] . ' · Nota: ' . $scoreLabel . ' · Auditorías totales: ' . $row['audit_count'] . ' · Cobertura: ' . $coverageLabel . ' · Críticos: ' . $row['critical_count'];
                         @endphp
                         <tr data-ranking-extra-row @if ($isExtra) hidden @endif class="hover:bg-gray-50" title="{{ $tooltip }}">
                             <td class="px-4 py-3 font-medium text-brand-secondary">{{ $row['delegation'] }}</td>
