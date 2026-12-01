@@ -84,17 +84,6 @@ class AppHrMotorUsersWithoutSalesforceIdPage extends Page implements HasTable
                     ->label('Roles correspondientes')
                     ->state(fn (User $record): string => implode(' · ', app(AppHrMotorErrorService::class)->affectedRoleLabels($record)))
                     ->wrap(),
-                TextColumn::make('status')
-                    ->label('Estado')
-                    ->state(function (User $record): string {
-                        if ($record->isDisabled()) {
-                            return 'Inactivo';
-                        }
-
-                        return $record->is_active ? 'Activo' : 'Inactivo';
-                    })
-                    ->badge()
-                    ->color(fn (string $state): string => $state === 'Activo' ? 'success' : 'gray'),
             ]);
     }
 
