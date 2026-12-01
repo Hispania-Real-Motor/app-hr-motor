@@ -194,19 +194,17 @@ class AppHrMotorErrorsPageTest extends TestCase
             ->get(AppHrMotorErrorsPage::getUrl())
             ->assertOk()
             ->assertSee('Usuarios sin ID de Salesforce')
-            ->assertSee('3');
+            ->assertSee('2');
 
         $this->actingAs($viewer)
             ->get(AppHrMotorUsersWithoutSalesforceIdPage::getUrl())
             ->assertOk()
             ->assertSee('Comercial sin ID')
-            ->assertSee('Jefe de tienda sin ID')
             ->assertSee('Call Center con dos coincidencias')
             ->assertSee('Comercial')
-            ->assertSee('Jefe de tienda')
             ->assertSee('Call Center')
-            ->assertSee('Activo')
-            ->assertSee('Inactivo')
+            ->assertDontSee('Jefe de tienda sin ID')
+            ->assertDontSee('Estado')
             ->assertDontSee(UserResource::getUrl('edit', ['record' => $commercial]), false);
 
         $this->grant($viewer, 'users.manage');
@@ -214,6 +212,28 @@ class AppHrMotorErrorsPageTest extends TestCase
         $this->actingAs($viewer)
             ->get(AppHrMotorUsersWithoutSalesforceIdPage::getUrl())
             ->assertSee(UserResource::getUrl('edit', ['record' => $commercial]), false);
+
+        $storeManager = User::query()->where('extra_role', User::ROLE_STORE_MANAGER)->firstOrFail();
+        $storeManager->update(['is_active' => true]);
+
+        $this->actingAs($viewer)
+            ->get(AppHrMotorUsersWithoutSalesforceIdPage::getUrl())
+            ->assertSee('Jefe de tienda sin ID');
+
+        $this->assertSame(3, app(AppHrMotorErrorService::class)->usersWithoutSalesforceIdCount());
+
+        $storeManager->update(['is_active' => false]);
+
+        $this->actingAs($viewer)
+            ->get(AppHrMotorUsersWithoutSalesforceIdPage::getUrl())
+            ->assertDontSee('Jefe de tienda sin ID');
+        $this->assertSame(2, app(AppHrMotorErrorService::class)->usersWithoutSalesforceIdCount());
+
+        $storeManager->update(['is_active' => true]);
+
+        $this->actingAs($viewer)
+            ->get(AppHrMotorUsersWithoutSalesforceIdPage::getUrl())
+            ->assertSee('Jefe de tienda sin ID');
 
         $commercial->update(['salesforce_user_id' => 'SF-RESOLVED-USER']);
 
