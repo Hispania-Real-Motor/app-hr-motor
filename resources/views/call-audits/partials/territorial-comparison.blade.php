@@ -23,7 +23,7 @@
                         $barWidth = $hasData ? max(0.5, min(100, (float) $row['average_score'] * 10)) : 0;
                         $scoreLabel = $hasData ? number_format((float) $row['average_score'], 1, ',', '.') . '/10' : 'Sin datos';
                         $rowClasses = $selectedZoneId !== null && ! $isSelected ? 'opacity-75' : '';
-                        $tooltip = 'Zona: ' . $row['name'] . ' · Nota media: ' . $scoreLabel . ' · Auditorías computables: ' . $row['audit_count'];
+                        $tooltip = 'Zona: ' . $row['name'] . ' · Nota media: ' . $scoreLabel . ' · Auditorías con nota: ' . $row['audit_count'];
                     @endphp
                     <div class="grid min-h-[52px] grid-cols-[minmax(6.75rem,10.5rem)_minmax(0,1fr)_5.5rem] items-center gap-3 py-1 transition-opacity {{ $rowClasses }} {{ $isSelected ? '-mx-5 px-5 bg-brand-primary/5 sm:-mx-6 sm:px-6' : '' }} sm:grid-cols-[11rem_minmax(0,1fr)_7rem]" title="{{ $tooltip }}">
                         <span class="text-sm text-brand-secondary {{ $isSelected ? 'font-semibold' : 'font-medium' }}" title="{{ $row['name'] }}">{{ $row['name'] }}</span>
@@ -34,7 +34,7 @@
                         </div>
                         <div class="text-right">
                             <span class="block text-sm font-semibold tabular-nums text-brand-secondary">{{ $scoreLabel }}</span>
-                            <span class="block text-[11px] text-gray-500">{{ $row['audit_count'] }} {{ $row['audit_count'] === 1 ? 'auditoría' : 'auditorías' }}</span>
+                            <span class="block text-[11px] text-gray-500">{{ $row['audit_count'] }} {{ $row['audit_count'] === 1 ? 'auditoría con nota' : 'auditorías con nota' }}</span>
                         </div>
                     </div>
                 @endforeach
