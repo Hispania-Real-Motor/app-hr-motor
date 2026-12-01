@@ -92,6 +92,8 @@ final class AppHrMotorErrorService
         $roleValues = $this->salesforceIdMissingRoleValues();
 
         return User::query()
+            ->where('is_active', true)
+            ->whereNull('disabled_at')
             ->where(function (Builder $query) use ($roleValues): void {
                 $query
                     ->whereIn('role', $roleValues)
