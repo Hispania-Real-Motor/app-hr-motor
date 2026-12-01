@@ -530,7 +530,7 @@ class CallAuditController extends Controller
                 ->whereNotNull('enreach_call_audits.score')
                 ->whereIn(DB::raw($employeeExpression), $employeeIds)
                 ->selectRaw($employeeExpression . ' as employee_id')
-                ->selectRaw('AVG(enreach_call_audits.score) as average_score')
+                    ->selectRaw('SUM(enreach_call_audits.score) as score_sum')
                 ->selectRaw('COUNT(enreach_call_audits.score) as audit_count')
                 ->groupBy(DB::raw($employeeExpression))
                 ->get();
@@ -543,10 +543,12 @@ class CallAuditController extends Controller
                     continue;
                 }
 
-                $statsByZone[$zoneId] = [
-                    'average_score' => (float) $stat->average_score,
-                    'audit_count' => (int) $stat->audit_count,
+                $statsByZone[$zoneId] ??= [
+                    'score_sum' => 0.0,
+                    'audit_count' => 0,
                 ];
+                $statsByZone[$zoneId]['score_sum'] += (float) ($stat->score_sum ?? 0);
+                $statsByZone[$zoneId]['audit_count'] += (int) $stat->audit_count;
             }
         }
 
@@ -557,7 +559,9 @@ class CallAuditController extends Controller
                 return [
                     'id' => (int) $zoneId,
                     'name' => $name,
-                    'average_score' => $stats['average_score'] ?? null,
+                    'average_score' => ($stats !== null && $stats['audit_count'] > 0)
+                        ? $stats['score_sum'] / $stats['audit_count']
+                        : null,
                     'audit_count' => $stats['audit_count'] ?? 0,
                 ];
             })

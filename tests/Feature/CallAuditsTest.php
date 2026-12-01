@@ -304,6 +304,49 @@ class CallAuditsTest extends TestCase
         $this->assertNotNull($zeroAudit->id);
     }
 
+    public function test_territorial_comparison_accumulates_audit_counts_and_uses_weighted_score_average(): void
+    {
+        $viewer = User::factory()->create(['role' => User::ROLE_MANAGER, 'extra_role' => null]);
+        $this->grant($viewer);
+        $zone = Zone::query()->create(['name' => 'Zona Conciliación']);
+        $dealership = Dealership::factory()->create(['zone_id' => $zone->id]);
+        $commercialA = User::factory()->create(['salesforce_user_id' => 'SF-CONCILIATION-A', 'dealership_id' => $dealership->id]);
+        $commercialB = User::factory()->create(['salesforce_user_id' => 'SF-CONCILIATION-B', 'dealership_id' => $dealership->id]);
+
+        foreach (array_fill(0, 8, [$commercialA->salesforce_user_id, 8]) as $index => [$employeeId, $score]) {
+            EnreachCallAudit::query()->create([
+                'transcription_id' => $this->createTranscription('PUID-CONCILIATION-A-' . $index)->id,
+                'score' => $score,
+                'audit_result' => ['attribution' => ['employeeId' => $employeeId]],
+            ]);
+        }
+
+        foreach (array_fill(0, 3, [$commercialB->salesforce_user_id, 6]) as $index => [$employeeId, $score]) {
+            EnreachCallAudit::query()->create([
+                'transcription_id' => $this->createTranscription('PUID-CONCILIATION-B-' . $index)->id,
+                'score' => $score,
+                'audit_result' => ['attribution' => ['employeeId' => $employeeId]],
+            ]);
+        }
+
+        EnreachCallAudit::query()->create([
+            'transcription_id' => $this->createTranscription('PUID-CONCILIATION-UNRESOLVED-ZERO')->id,
+            'score' => 0,
+            'audit_result' => [],
+        ]);
+        EnreachCallAudit::query()->create([
+            'transcription_id' => $this->createTranscription('PUID-CONCILIATION-UNRESOLVED-NULL')->id,
+            'score' => null,
+            'audit_result' => [],
+        ]);
+
+        $this->actingAs($viewer)->get(route('call-audits.dashboard'))
+            ->assertOk()
+            ->assertSee('11 auditorías con nota')
+            ->assertSee('7,5/10')
+            ->assertSee('data-count-up-final="12"', false);
+    }
+
     public function test_dashboard_score_evolution_has_six_months_target_zero_and_selected_zone_series(): void
     {
         $viewer = User::factory()->create(['role' => User::ROLE_MANAGER, 'extra_role' => null]);
