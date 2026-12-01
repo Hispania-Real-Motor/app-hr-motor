@@ -4,12 +4,17 @@
 
 @section('content')
     <div class="mx-auto max-w-7xl px-4 py-8 sm:px-6 lg:px-8">
-        <div class="mb-8">
-            <p class="text-sm font-semibold uppercase tracking-[0.18em] text-brand-primary">Empresa</p>
-            <h1 class="mt-2 text-3xl font-bold text-brand-secondary">Auditorías IA de llamadas</h1>
-            <p class="mt-2 max-w-3xl text-sm leading-6 text-gray-600">
-                Consulta de llamadas auditadas automáticamente. Las valoraciones son provisionales y pueden requerir contraste con el audio.
-            </p>
+        <div class="mb-8 flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
+            <div>
+                <p class="text-sm font-semibold uppercase tracking-[0.18em] text-brand-primary">Empresa</p>
+                <h1 class="mt-2 text-3xl font-bold text-brand-secondary">Auditorías IA de llamadas</h1>
+                <p class="mt-2 max-w-3xl text-sm leading-6 text-gray-600">
+                    Consulta de llamadas auditadas automáticamente. Las valoraciones son provisionales y pueden requerir contraste con el audio.
+                </p>
+            </div>
+            <a href="{{ route('call-audits.dashboard') }}" class="inline-flex shrink-0 items-center justify-center rounded-xl border border-gray-300 bg-white px-4 py-2.5 text-sm font-semibold text-brand-secondary shadow-sm transition hover:border-brand-primary hover:text-brand-primary focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-primary/40">
+                ← Volver al panel
+            </a>
         </div>
 
         <section class="overflow-hidden rounded-3xl border border-gray-200 bg-white shadow-sm">
@@ -148,11 +153,6 @@
                         @forelse ($audits as $audit)
                             @php($coverage = $audit->coverage())
                             @php($requiresListening = $audit->requiresListening())
-                            @php($scoreClass = $audit->score === null
-                                ? 'bg-gray-100 text-gray-700'
-                                : ((float) $audit->score < 5
-                                    ? 'bg-red-100 text-red-800'
-                                    : ((float) $audit->score <= 7.5 ? 'bg-yellow-100 text-yellow-800' : 'bg-blue-100 text-blue-800')))
                             <tr class="align-middle {{ $requiresListening ? 'bg-red-50/80 hover:bg-red-100' : 'hover:bg-gray-50' }}">
                                 @php($commercialUser = $commercialUsers[$audit->employeeId() ?? ''] ?? null)
                                 <td class="px-5 py-3 text-gray-700 {{ $requiresListening ? 'border-l-4 border-red-500' : '' }}">
@@ -187,9 +187,7 @@
                                 <td class="whitespace-nowrap px-5 py-4 text-gray-600">{{ $audit->created_at?->format('d/m/Y H:i') }}</td>
                                 <td class="px-5 py-4 font-mono text-xs text-gray-700">{{ $audit->call_puid ?: 'Sin PUID' }}</td>
                                 <td class="px-5 py-4">
-                                    <span class="inline-flex rounded-full px-2.5 py-1 text-xs font-semibold {{ $scoreClass }}" title="Nota provisional">
-                                        {{ $audit->score === null ? 'Sin nota' : rtrim(rtrim(number_format((float) $audit->score, 2, ',', '.'), '0'), ',') . '/10' }}
-                                    </span>
+                                    <x-call-audits.score-pill :score="$audit->score" />
                                 </td>
                                 <td class="px-5 py-4 text-gray-600">
                                     {{ is_numeric($coverage) ? $coverage . '%' : (is_scalar($coverage) ? $coverage : 'No disponible') }}
@@ -267,7 +265,6 @@
             let activeRequest;
             let requestSequence = 0;
             let timeout;
-            let renderedZone = form.querySelector('[name="zone_id"]')?.value ?? '';
 
             const setLoading = (isLoading) => {
                 results.setAttribute('aria-busy', isLoading ? 'true' : 'false');
@@ -335,11 +332,8 @@
                     results.innerHTML = nextResults.innerHTML;
                     setLoading(false);
 
-                    const nextZone = nextForm?.querySelector('[name="zone_id"]')?.value ?? '';
-
-                    if (nextForm && nextZone !== renderedZone) {
+                    if (nextForm) {
                         form.innerHTML = nextForm.innerHTML;
-                        renderedZone = nextZone;
                         window.Alpine?.initTree(form);
                         bindLiveFilters();
                     }
@@ -389,12 +383,31 @@
                 loadResults(link.href);
             });
 
-            document.querySelector('[data-call-audits-reset]')?.addEventListener('click', (event) => {
+            form.addEventListener('click', (event) => {
+                const resetLink = event.target.closest('[data-call-audits-reset]');
+
+                if (!resetLink) {
+                    return;
+                }
+
                 event.preventDefault();
-                form.reset();
+                form.querySelectorAll('select').forEach((control) => {
+                    control.value = '';
+                });
+                form.querySelectorAll('input').forEach((control) => {
+                    if (control.type === 'checkbox') {
+                        control.checked = false;
+                        return;
+                    }
+
+                    if (control.type !== 'hidden') {
+                        control.value = '';
+                    }
+                });
+
                 const commercialSearch = form.querySelector('#commercial-search');
                 commercialSearch?.dispatchEvent(new Event('input', { bubbles: true }));
-                loadResults(event.currentTarget.href);
+                loadResults(resetLink.href);
             });
 
             bindLiveFilters();
