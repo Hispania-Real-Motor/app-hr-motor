@@ -175,6 +175,14 @@ return [
             'scope' => 'backoffice',
             'default_roles' => [User::ROLE_ADMIN],
         ],
+        'app-hr-motor-errors.view' => [
+            'label' => 'Consultar errores de APP HR Motor',
+            'description' => 'Permite acceder a la plataforma interna de errores de APP HR Motor.',
+            'route' => 'backoffice.app-hr-motor-errors',
+            'icon' => 'exclamation-triangle',
+            'scope' => 'backoffice',
+            'default_roles' => [User::ROLE_ADMIN],
+        ],
         'call-audits.view' => [
             'label' => 'Consultar auditorías IA de llamadas',
             'description' => 'Permite consultar las auditorías provisionales de llamadas y sus transcripciones.',

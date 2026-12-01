@@ -557,6 +557,8 @@ class AdminPermissionsPage extends Page
                     $module = 'Errores IT';
                 } elseif (Str::startsWith($key, 'enreach-errors.')) {
                     $module = 'Errores IT';
+                } elseif (Str::startsWith($key, 'app-hr-motor-errors.')) {
+                    $module = 'Errores IT';
                 } elseif ($key === 'dashboard.summary.view') {
                     $module = 'Escritorio';
                 } else {
@@ -602,6 +604,7 @@ class AdminPermissionsPage extends Page
             'conversation-access' => 'Conversaciones',
             'chat-groups' => 'Conversaciones',
             'motorflash-message-errors' => 'Errores IT',
+            'app-hr-motor-errors' => 'Errores IT',
             'dashboard' => 'Escritorio',
         ][$module] ?? Str::headline($module);
     }
