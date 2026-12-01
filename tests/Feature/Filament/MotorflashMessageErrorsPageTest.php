@@ -239,6 +239,7 @@ class MotorflashMessageErrorsPageTest extends TestCase
         $permissions = collect($groups['Errores IT'])->keyBy('key');
 
         $this->assertSame([
+            'app-hr-motor-errors.view',
             'enreach-errors.manage',
             'enreach-errors.view',
             'motorflash-message-errors.manage',
@@ -248,6 +249,7 @@ class MotorflashMessageErrorsPageTest extends TestCase
         $this->assertSame('Gestionar errores de Motorflash Message', $permissions['motorflash-message-errors.manage']['label']);
         $this->assertSame('Consultar errores de Enreach', $permissions['enreach-errors.view']['label']);
         $this->assertSame('Gestionar errores de Enreach', $permissions['enreach-errors.manage']['label']);
+        $this->assertSame('Consultar errores de APP HR Motor', $permissions['app-hr-motor-errors.view']['label']);
     }
 
     private function grant(User $user, string $permissionKey): void

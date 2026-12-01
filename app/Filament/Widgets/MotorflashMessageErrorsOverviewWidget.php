@@ -4,10 +4,12 @@ namespace App\Filament\Widgets;
 
 use App\Filament\Pages\MotorflashMessageErrorsPage;
 use App\Filament\Pages\EnreachErrorsPage;
+use App\Filament\Pages\AppHrMotorErrorsPage;
 use App\Models\EnreachErrorEvent;
 use App\Models\MotorflashCommercialErrorGroup;
 use App\Models\MotorflashLineIncident;
 use App\Models\MotorflashLineReportReceipt;
+use App\Services\AppHrMotorErrorService;
 use Closure;
 use Filament\Widgets\StatsOverviewWidget as BaseWidget;
 use Illuminate\Support\Facades\Log;
@@ -34,7 +36,8 @@ class MotorflashMessageErrorsOverviewWidget extends BaseWidget
     public static function canView(): bool
     {
         return app_user_has_admin_permission(auth()->user(), 'motorflash-message-errors.view')
-            || app_user_has_admin_permission(auth()->user(), 'enreach-errors.view');
+            || app_user_has_admin_permission(auth()->user(), 'enreach-errors.view')
+            || app_user_has_admin_permission(auth()->user(), 'app-hr-motor-errors.view');
     }
 
     protected function getStats(): array
@@ -61,7 +64,25 @@ class MotorflashMessageErrorsOverviewWidget extends BaseWidget
             );
         }
 
+        if (app_user_has_admin_permission(auth()->user(), 'app-hr-motor-errors.view')) {
+            $stats[] = $this->appHrMotorStat();
+        }
+
         return $stats;
+    }
+
+    private function appHrMotorStat(): AdminOverviewStat
+    {
+        $service = app(AppHrMotorErrorService::class);
+        $stat = AdminOverviewStat::make('APP HR Motor', '')
+            ->icon('heroicon-o-exclamation-triangle')
+            ->color('#E51A2E')
+            ->url(AppHrMotorErrorsPage::getUrl());
+
+        return $stat->value($this->safeCount(
+            'app_hr_motor_errors',
+            fn (): int => $service->unresolvedEmployeeCount() + $service->usersWithoutSalesforceIdCount(),
+        ));
     }
 
     private function motorflashLineStat(): AdminOverviewStat
