@@ -61,7 +61,7 @@ return [
                 ],
                 [
                     'label' => 'Auditorías IA de llamadas',
-                    'route' => 'call-audits.index',
+                    'route' => 'call-audits.dashboard',
                     'permission' => 'call-audits.view',
                 ],
             ],

@@ -186,7 +186,7 @@ return [
         'call-audits.view' => [
             'label' => 'Consultar auditorías IA de llamadas',
             'description' => 'Permite consultar las auditorías provisionales de llamadas y sus transcripciones.',
-            'route' => 'call-audits.index',
+            'route' => 'call-audits.dashboard',
             'icon' => 'phone',
             'scope' => 'application',
             'default_roles' => [],
