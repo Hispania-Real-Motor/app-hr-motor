@@ -287,7 +287,12 @@
                         <details class="group">
                             <summary class="flex cursor-pointer list-none items-center gap-3 px-5 py-4 hover:bg-gray-50 marker:hidden lg:px-6">
                                 <span class="w-12 shrink-0 font-mono text-xs font-semibold text-brand-primary">{{ $criterion['id'] }}</span>
-                                <span class="min-w-0 flex-1 break-words text-sm font-semibold text-brand-secondary">{{ $criterion['name'] }}</span>
+                                <span class="min-w-0 flex-1 break-words text-sm font-semibold text-brand-secondary">
+                                    {{ $criterion['name'] }}
+                                    @if (filled($criterion['block'] ?? null))
+                                        <span class="mt-0.5 block text-[10px] font-medium uppercase tracking-wide text-gray-400">{{ $criterion['block'] }}</span>
+                                    @endif
+                                </span>
                                 @if ($criterion['weight'] !== null)
                                     <span class="hidden shrink-0 text-xs text-gray-500 sm:inline">Peso {{ $criterion['weight'] }}</span>
                                 @endif

@@ -204,6 +204,7 @@ class EnreachCallAudit extends Model
                 return [
                     'id' => (string) $criterion['id'],
                     'name' => $metadata['nombre'] ?? $criterion['nombre'] ?? 'Criterio sin nombre',
+                    'block' => $metadata['bloque'] ?? $criterion['bloque'] ?? null,
                     'weight' => $metadata['peso'] ?? $criterion['peso'] ?? null,
                     'value' => self::readableEvaluationStatus($evaluationStatus),
                     'is_not_applicable' => $evaluationStatus === 'N/A',
