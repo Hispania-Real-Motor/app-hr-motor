@@ -784,6 +784,129 @@ class CallAuditsTest extends TestCase
             ->assertDontSee('valoracionModelo');
     }
 
+    public function test_13_criteria_fixture_keeps_contract_codes_names_blocks_weights_and_version(): void
+    {
+        $fixture = json_decode(
+            file_get_contents(base_path('tests/Fixtures/call-audits/example-audit-13.json')),
+            true,
+            512,
+            JSON_THROW_ON_ERROR,
+        );
+        $user = User::factory()->create(['role' => User::ROLE_MANAGER, 'extra_role' => null]);
+        $this->grant($user);
+        $audit = EnreachCallAudit::query()->create([
+            'transcription_id' => $this->createTranscription('PUID-FIXTURE-13')->id,
+            'rules_version' => 'llamadas-comerciales-13-v1-20261202',
+            'evaluator_version' => 'auditoria-13-criterios-v1-20261202',
+            'audit_result' => $fixture,
+        ]);
+
+        $criteria = $audit->criteriaForDisplay();
+        $ids = collect($criteria)->pluck('id')->all();
+        $weights = collect($fixture['score']['criterios'])->sum('peso');
+
+        $this->assertCount(13, $criteria);
+        $this->assertSame(['C01', 'C03', 'C04', 'C05', 'C06', 'C07', 'C08', 'C09', 'C10', 'C11', 'C12', 'C13', 'C15'], $ids);
+        $this->assertSame(100, $weights);
+        $this->assertSame('Claridad, precisión y calidad de la comunicación', collect($criteria)->firstWhere('id', 'C06')['name']);
+        $this->assertSame('EXCELENCIA', collect($criteria)->firstWhere('id', 'C06')['block']);
+
+        $this->actingAs($user)->get(route('call-audits.show', $audit))
+            ->assertOk()
+            ->assertSee('llamadas-comerciales-13-v1-20261202')
+            ->assertSee('Claridad, precisión y calidad de la comunicación')
+            ->assertDontSee('C02')
+            ->assertDontSee('C14');
+    }
+
+    public function test_old_15_criteria_result_still_renders_its_original_codes_and_weights(): void
+    {
+        $user = User::factory()->create(['role' => User::ROLE_MANAGER, 'extra_role' => null]);
+        $this->grant($user);
+        $ids = ['C01', 'C02', 'C03', 'C04', 'C05', 'C06', 'C07', 'C08', 'C09', 'C10', 'C11', 'C12', 'C13', 'C14', 'C15'];
+        $scoreCriteria = collect($ids)->map(fn (string $id): array => [
+            'id' => $id,
+            'nombre' => 'Criterio antiguo ' . $id,
+            'peso' => 1,
+            'bloque' => 'VERSION ANTIGUA',
+        ])->all();
+        $evaluationCriteria = collect($ids)->map(fn (string $id): array => [
+            'id' => $id,
+            'valoracion' => 'Cumple',
+            'justificacion' => 'Resultado antiguo.',
+            'evidencias' => [],
+        ])->all();
+        $audit = EnreachCallAudit::query()->create([
+            'transcription_id' => $this->createTranscription('PUID-OLD-15')->id,
+            'rules_version' => 'llamadas-comerciales-15-v4-20261127',
+            'audit_result' => [
+                'evaluation' => ['criterios' => $evaluationCriteria],
+                'score' => ['criterios' => $scoreCriteria],
+            ],
+        ]);
+
+        $criteria = $audit->criteriaForDisplay();
+
+        $this->assertCount(15, $criteria);
+        $this->assertSame('C02', $criteria[1]['id']);
+        $this->assertSame('C14', $criteria[13]['id']);
+        $this->assertSame(1, $criteria[1]['weight']);
+
+        $this->actingAs($user)->get(route('call-audits.show', $audit))
+            ->assertOk()
+            ->assertSee('C02')
+            ->assertSee('C14');
+    }
+
+    public function test_dashboard_uses_the_new_contract_for_both_criteria_aggregates_without_mixing_versions(): void
+    {
+        $viewer = User::factory()->create(['role' => User::ROLE_MANAGER, 'extra_role' => null]);
+        $this->grant($viewer);
+        $zone = Zone::query()->create(['name' => 'Zona contrato 13']);
+        $dealership = Dealership::factory()->create(['zone_id' => $zone->id]);
+        $commercial = User::factory()->create([
+            'salesforce_user_id' => 'SF-CONTRACT-13',
+            'dealership_id' => $dealership->id,
+        ]);
+
+        $fixture = json_decode(
+            file_get_contents(base_path('tests/Fixtures/call-audits/example-audit-13.json')),
+            true,
+            512,
+            JSON_THROW_ON_ERROR,
+        );
+        $fixture['attribution'] = ['employeeId' => $commercial->salesforce_user_id];
+
+        EnreachCallAudit::query()->create([
+            'transcription_id' => $this->createTranscription('PUID-CONTRACT-13')->id,
+            'rules_version' => 'llamadas-comerciales-13-v1-20261202',
+            'evaluator_version' => 'auditoria-13-criterios-v1-20261202',
+            'audit_result' => $fixture,
+        ]);
+
+        EnreachCallAudit::query()->create([
+            'transcription_id' => $this->createTranscription('PUID-CONTRACT-OLD')->id,
+            'rules_version' => 'llamadas-comerciales-15-v4-20261127',
+            'audit_result' => [
+                'evaluation' => ['criterios' => [[
+                    'id' => 'C06',
+                    'nombre' => 'Nombre antiguo de C06',
+                    'bloque' => 'BLOQUE ANTIGUO',
+                    'valoracion' => 'No cumple',
+                ]]],
+            ],
+        ]);
+
+        $this->actingAs($viewer)->get(route('call-audits.dashboard'))
+            ->assertOk()
+            ->assertSee('llamadas-comerciales-13-v1-20261202')
+            ->assertSee('Claridad, precisión y calidad de la comunicación')
+            ->assertSee('Zona contrato 13')
+            ->assertSee('C15 · Argumenta el valor de los productos')
+            ->assertSee('1 auditoría excluida por versión anterior.')
+            ->assertDontSee('Nombre antiguo de C06');
+    }
+
     public function test_not_applicable_criteria_show_only_justification(): void
     {
         $user = User::factory()->create(['role' => User::ROLE_MANAGER, 'extra_role' => null]);

@@ -1,0 +1,44 @@
+{
+  "evaluation": {
+    "criterios": [
+      {"id":"C01","valoracion":"Cumple","justificacion":"ok","evidencias":[]},
+      {"id":"C03","valoracion":"Cumple","justificacion":"ok","evidencias":[]},
+      {"id":"C04","valoracion":"Cumple parcialmente","justificacion":"parcial","evidencias":[]},
+      {"id":"C05","valoracion":"N/E","justificacion":"sin tramo","evidencias":[]},
+      {"id":"C06","valoracion":"Cumple","justificacion":"ok","evidencias":[]},
+      {"id":"C07","valoracion":"Cumple","justificacion":"ok","evidencias":[]},
+      {"id":"C08","valoracion":"Cumple","justificacion":"ok","evidencias":[]},
+      {"id":"C09","valoracion":"Cumple","justificacion":"ok","evidencias":[]},
+      {"id":"C10","valoracion":"Cumple","justificacion":"ok","evidencias":[]},
+      {"id":"C11","valoracion":"N/A","justificacion":"no aplica","evidencias":[]},
+      {"id":"C12","valoracion":"Cumple","justificacion":"ok","evidencias":[]},
+      {"id":"C13","valoracion":"Cumple","justificacion":"ok","evidencias":[]},
+      {"id":"C15","valoracion":"Cumple parcialmente","justificacion":"parcial","evidencias":[]}
+    ]
+  },
+  "score": {
+    "criterios": [
+      {"id":"C01","nombre":"Saludo e identificación corporativa","peso":6,"bloque":"PROTOCOLO"},
+      {"id":"C03","nombre":"Profesionalidad, ética y buenas prácticas comerciales","peso":9,"bloque":"PROTOCOLO"},
+      {"id":"C04","nombre":"Personalización de la conversación","peso":3,"bloque":"EXCELENCIA"},
+      {"id":"C05","nombre":"Escucha activa","peso":5,"bloque":"EXCELENCIA"},
+      {"id":"C06","nombre":"Claridad, precisión y calidad de la comunicación","peso":7,"bloque":"EXCELENCIA"},
+      {"id":"C07","nombre":"Detección y sondeo de necesidades","peso":18,"bloque":"HABILIDAD COMERCIAL"},
+      {"id":"C08","nombre":"Argumentación y conducción comercial","peso":20,"bloque":"HABILIDAD COMERCIAL"},
+      {"id":"C09","nombre":"Gestión de objeciones","peso":8,"bloque":"HABILIDAD COMERCIAL"},
+      {"id":"C10","nombre":"Cierre o siguiente paso definido","peso":16,"bloque":"HABILIDAD COMERCIAL"},
+      {"id":"C11","nombre":"Detecta oportunidad de productos de valor","peso":2,"bloque":"PRODUCTOS DE VALOR"},
+      {"id":"C12","nombre":"Ofrece financiación","peso":2,"bloque":"PRODUCTOS DE VALOR"},
+      {"id":"C13","nombre":"Ofrece garantía ampliada","peso":2,"bloque":"PRODUCTOS DE VALOR"},
+      {"id":"C15","nombre":"Argumenta el valor de los productos","peso":2,"bloque":"PRODUCTOS DE VALOR"}
+    ],
+    "bloques": [
+      {"nombre":"PROTOCOLO","peso":15},
+      {"nombre":"EXCELENCIA","peso":15},
+      {"nombre":"HABILIDAD COMERCIAL","peso":62},
+      {"nombre":"PRODUCTOS DE VALOR","peso":8}
+    ]
+  },
+  "rulesVersion":"llamadas-comerciales-13-v1-20261202",
+  "evaluatorVersion":"auditoria-13-criterios-v1-20261202"
+}
