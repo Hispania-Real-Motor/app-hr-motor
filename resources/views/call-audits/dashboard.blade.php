@@ -28,7 +28,7 @@
         <section data-call-audits-dashboard-summary aria-busy="false" aria-labelledby="call-audits-summary" class="rounded-3xl border border-gray-200 bg-white p-5 shadow-sm sm:p-6">
             <h2 id="call-audits-summary" class="sr-only">Resumen de auditorías IA de llamadas</h2>
             <form method="GET" action="{{ route('call-audits.dashboard') }}" data-call-audits-dashboard-filter-form data-default-date-from="{{ $defaultDateFrom }}" data-default-date-to="{{ $defaultDateTo }}" class="mb-6 border-b border-gray-100 pb-6">
-                <div class="grid gap-3 sm:grid-cols-4">
+                <div class="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
                     <div>
                         <label for="call-audits-zone" class="mb-1.5 block text-xs font-semibold uppercase tracking-wide text-gray-500">Zona</label>
                         <select
@@ -40,6 +40,14 @@
                             <option value="">Todas las zonas</option>
                             @foreach ($zoneOptions as $zoneOptionId => $zoneOptionName)
                                 <option value="{{ $zoneOptionId }}" @selected($selectedZoneId === $zoneOptionId)>{{ $zoneOptionName }}</option>
+                            @endforeach
+                        </select>
+                    </div>
+                    <div>
+                        <label for="call-audits-user-type" class="mb-1.5 block text-xs font-semibold uppercase tracking-wide text-gray-500">Tipo de usuario</label>
+                        <select id="call-audits-user-type" name="user_type" data-call-audits-user-type-filter class="w-full rounded-xl border border-gray-300 bg-gray-50 px-3 py-2.5 pr-10 text-sm text-brand-secondary shadow-sm focus:border-brand-primary focus:bg-white focus:outline-none focus:ring-2 focus:ring-brand-primary/30">
+                            @foreach ($userTypeOptions as $userTypeOption => $userTypeLabel)
+                                <option value="{{ $userTypeOption }}" @selected($userType === $userTypeOption)>{{ $userTypeLabel }}</option>
                             @endforeach
                         </select>
                     </div>
@@ -122,11 +130,16 @@
                     <p class="mt-1 text-xs text-gray-500">Requieren escucha del responsable</p>
                 </a>
             </div>
-            @include('call-audits.partials.territorial-comparison')
-            @include('call-audits.partials.delegation-ranking')
+            @if ($showTerritorialComparisons)
+                @include('call-audits.partials.territorial-comparison')
+                @include('call-audits.partials.delegation-ranking')
+            @endif
             @include('call-audits.partials.score-evolution')
+            @include('call-audits.partials.call-type-distribution')
             @include('call-audits.partials.criteria-compliance')
-            @include('call-audits.partials.criteria-matrix')
+            @if ($showTerritorialComparisons)
+                @include('call-audits.partials.criteria-matrix')
+            @endif
         </section>
     </div>
 
@@ -185,6 +198,53 @@
             height: 8px;
         }
 
+        .call-audit-pie-skeleton {
+            width: min(100%, 250px);
+            aspect-ratio: 1;
+            margin-inline: auto;
+            border-radius: 9999px;
+            background: linear-gradient(90deg, rgb(203 213 225 / 0.72) 0%, rgb(226 232 240 / 0.9) 42%, rgb(203 213 225 / 0.72) 84%);
+            background-size: 220% 100%;
+            animation: call-audit-skeleton-shimmer 1.35s linear infinite;
+        }
+
+        .call-audit-type-slice {
+            cursor: pointer;
+            transform-box: view-box;
+            transform-origin: 50% 50%;
+            transition: transform 180ms ease;
+        }
+
+        .call-audit-type-pie-surface,
+        .call-audit-type-pie-svg {
+            position: absolute;
+            inset: 12px;
+            width: calc(100% - 24px);
+            height: calc(100% - 24px);
+        }
+
+        .call-audit-type-pie-surface {
+            border-radius: 9999px;
+        }
+
+        .call-audit-type-pie-svg {
+            overflow: visible;
+        }
+
+        .call-audit-type-slice-link:focus {
+            outline: none;
+        }
+
+        .call-audit-type-slice-link:focus-visible {
+            outline: 3px solid rgb(15 118 110 / 0.85);
+            outline-offset: 3px;
+        }
+
+        .call-audit-type-slice:hover,
+        a:focus-visible > .call-audit-type-slice {
+            transform: scale(1.035);
+        }
+
         @media (min-width: 640px) {
             .call-audit-chart-skeleton-row {
                 grid-template-columns: 11rem minmax(0, 1fr) 7rem;
@@ -205,6 +265,14 @@
                 animation: none;
             }
 
+            .call-audit-pie-skeleton {
+                animation: none;
+            }
+
+            .call-audit-type-slice {
+                transition: none;
+            }
+
             .call-audit-criteria-skeleton-row .call-audit-chart-skeleton {
                 animation: none;
             }
@@ -213,6 +281,26 @@
 
     <script>
         document.addEventListener('alpine:init', () => {
+            Alpine.data('callAuditTypePie', () => ({
+                tooltip: {
+                    visible: false,
+                    label: '',
+                    count: '',
+                    percentage: '',
+                },
+                showTooltip(dataset) {
+                    this.tooltip = {
+                        visible: true,
+                        label: dataset.tooltipLabel ?? '',
+                        count: dataset.tooltipCount ?? '',
+                        percentage: dataset.tooltipPercentage ?? '',
+                    };
+                },
+                hideTooltip() {
+                    this.tooltip.visible = false;
+                },
+            }));
+
             Alpine.data('callAuditCountUp', () => ({
                 init() {
                     const element = this.$el;
@@ -367,6 +455,13 @@
                         territorialBody.innerHTML = `<div class="mb-1 grid grid-cols-[minmax(6.75rem,10.5rem)_minmax(0,1fr)_5.5rem] items-end gap-3 text-[11px] font-semibold text-gray-300 sm:grid-cols-[11rem_minmax(0,1fr)_7rem]" aria-hidden="true"><span></span><div class="flex w-full justify-between"><span>0</span><span>5</span><span>10</span></div><span class="text-right">Media</span></div><div aria-hidden="true">${Array.from({ length: territorialRowCount }, () => '<div class="call-audit-chart-skeleton-row"><span class="call-audit-chart-skeleton" style="width: 78%"></span><span class="call-audit-chart-skeleton" style="width: 100%"></span><span class="call-audit-chart-skeleton" style="width: 90%"></span></div>').join('')}</div>`;
                     }
 
+                    const callTypeBody = summary.querySelector('[data-call-audits-call-type-body]');
+                    const callTypeCount = Number(callTypeBody?.dataset.callAuditsCallTypeCount ?? 0);
+
+                    if (callTypeBody && callTypeCount > 0) {
+                        callTypeBody.innerHTML = '<div class="grid items-center gap-6 md:grid-cols-[minmax(13rem,18rem)_minmax(0,1fr)]" aria-hidden="true"><span class="call-audit-pie-skeleton"></span><div class="grid gap-3 sm:grid-cols-2">' + Array.from({ length: callTypeCount }, () => '<span class="call-audit-chart-skeleton" style="width: 82%"></span>').join('') + '</div></div>';
+                    }
+
                     const rankingBody = summary.querySelector('[data-call-audits-ranking-body]');
                     const rankingRowCount = Number(rankingBody?.dataset.callAuditsRankingRowCount ?? 0);
 
@@ -448,10 +543,12 @@
                 const dateFrom = form?.querySelector('[name="date_from"]')?.value ?? '';
                 const dateTo = form?.querySelector('[name="date_to"]')?.value ?? '';
 
-                ['zone_id', 'date_from', 'date_to', 'ranking_expanded', 'ajax'].forEach((key) => url.searchParams.delete(key));
+                ['zone_id', 'date_from', 'date_to', 'user_type', 'ranking_expanded', 'ajax'].forEach((key) => url.searchParams.delete(key));
                 if (zone !== '') url.searchParams.set('zone_id', zone);
                 url.searchParams.set('date_from', dateFrom);
                 url.searchParams.set('date_to', dateTo);
+                const userType = form?.querySelector('[name="user_type"]')?.value ?? 'commercials';
+                if (userType !== 'commercials') url.searchParams.set('user_type', userType);
 
                 return url;
             };
@@ -461,19 +558,21 @@
                 const zone = form?.querySelector('[name="zone_id"]');
                 const dateFrom = form?.querySelector('[name="date_from"]');
                 const dateTo = form?.querySelector('[name="date_to"]');
+                const userType = form?.querySelector('[name="user_type"]');
 
                 if (!form || !dateFrom || !dateTo) {
                     return;
                 }
 
                 zone.value = '';
+                userType.value = 'commercials';
                 dateFrom.value = form.dataset.defaultDateFrom ?? dateFrom.value;
                 dateTo.value = form.dataset.defaultDateTo ?? dateTo.value;
                 dateTo.min = dateFrom.value;
                 setDateError(null);
 
                 const url = new URL(window.location.href);
-                ['zone_id', 'date_from', 'date_to', 'ranking_sort', 'ranking_direction', 'ranking_expanded', 'ajax'].forEach((key) => url.searchParams.delete(key));
+                ['zone_id', 'date_from', 'date_to', 'user_type', 'ranking_sort', 'ranking_direction', 'ranking_expanded', 'ajax'].forEach((key) => url.searchParams.delete(key));
                 loadZone(url, { showEvolutionLoading: false });
             };
 
@@ -601,9 +700,10 @@
 
             document.addEventListener('change', (event) => {
                 const zoneFilter = event.target.closest('[data-call-audits-zone-filter]');
+                const userTypeFilter = event.target.closest('[data-call-audits-user-type-filter]');
                 const dateFilter = event.target.closest('[data-call-audits-date-filter]');
 
-                if (!zoneFilter && !dateFilter) {
+                if (!zoneFilter && !userTypeFilter && !dateFilter) {
                     return;
                 }
 
@@ -611,7 +711,7 @@
                     return;
                 }
 
-                loadZone(buildFilterUrl(), { showEvolutionLoading: Boolean(zoneFilter) });
+                loadZone(buildFilterUrl(), { showEvolutionLoading: Boolean(zoneFilter || userTypeFilter) });
             });
 
             window.addEventListener('popstate', () => {

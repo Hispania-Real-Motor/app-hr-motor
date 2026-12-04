@@ -27,8 +27,8 @@
             </div>
 
             <form method="GET" action="{{ route('call-audits.index') }}" data-call-audits-filter-form class="border-b border-gray-100 bg-gray-50 px-5 py-4 lg:px-6">
-                <div class="grid gap-4 sm:grid-cols-2 lg:grid-cols-7 lg:items-end">
-                    <div>
+                <div class="grid min-w-0 gap-4 sm:grid-cols-2 lg:grid-cols-4 lg:items-end">
+                    <div class="min-w-0">
                         <label for="zone_id" class="mb-1 block text-xs font-semibold uppercase tracking-wide text-gray-500">Zona</label>
                         <select id="zone_id" name="zone_id" data-live-filter="change" class="w-full rounded-xl border-gray-300 bg-white py-2.5 text-sm focus:border-brand-primary focus:ring-brand-primary/30">
                             <option value="">Todas las zonas</option>
@@ -37,7 +37,24 @@
                             @endforeach
                         </select>
                     </div>
-                    <div>
+                    <div class="min-w-0">
+                        <label for="user_type" class="mb-1 block text-xs font-semibold uppercase tracking-wide text-gray-500">Tipo de usuario</label>
+                        <select id="user_type" name="user_type" data-live-filter="change" class="w-full rounded-xl border-gray-300 bg-white py-2.5 text-sm focus:border-brand-primary focus:ring-brand-primary/30">
+                            @foreach ($userTypeOptions as $userTypeOption => $userTypeLabel)
+                                <option value="{{ $userTypeOption }}" @selected($userType === $userTypeOption)>{{ $userTypeLabel }}</option>
+                            @endforeach
+                        </select>
+                    </div>
+                    <div class="min-w-0">
+                        <label for="call_type" class="mb-1 block text-xs font-semibold uppercase tracking-wide text-gray-500">Tipo de llamada</label>
+                        <select id="call_type" name="call_type" data-live-filter="change" class="w-full rounded-xl border-gray-300 bg-white py-2.5 text-sm focus:border-brand-primary focus:ring-brand-primary/30">
+                            <option value="">Todos</option>
+                            @foreach ($callTypeOptions as $callTypeOption)
+                                <option value="{{ $callTypeOption }}" @selected(($filters['call_type'] ?? null) === $callTypeOption)>{{ $callTypeOption }}</option>
+                            @endforeach
+                        </select>
+                    </div>
+                    <div class="min-w-0">
                         <div
                             x-data="itTicketToolSelector(@js($commercialOptions), @js($filters['commercial'] ?? ''), @js($selectedCommercialLabel))"
                             @click.outside="open = false"
@@ -75,15 +92,17 @@
                             </div>
                         </div>
                     </div>
-                    <div>
+                </div>
+                <div class="mt-4 grid min-w-0 gap-4 sm:grid-cols-2 lg:grid-cols-5 lg:items-end">
+                    <div class="min-w-0">
                         <label for="date_from" class="mb-1 block text-xs font-semibold uppercase tracking-wide text-gray-500">Desde</label>
                         <input id="date_from" name="date_from" type="date" value="{{ $filters['date_from'] ?? '' }}" data-live-filter="change" class="w-full rounded-xl border-gray-300 bg-white py-2.5 text-sm focus:border-brand-primary focus:ring-brand-primary/30">
                     </div>
-                    <div>
+                    <div class="min-w-0">
                         <label for="date_to" class="mb-1 block text-xs font-semibold uppercase tracking-wide text-gray-500">Hasta</label>
                         <input id="date_to" name="date_to" type="date" value="{{ $filters['date_to'] ?? '' }}" data-live-filter="change" class="w-full rounded-xl border-gray-300 bg-white py-2.5 text-sm focus:border-brand-primary focus:ring-brand-primary/30">
                     </div>
-                    <div>
+                    <div class="min-w-0">
                         <label for="puid" class="mb-1 block text-xs font-semibold uppercase tracking-wide text-gray-500">PUID</label>
                         <div class="relative">
                             <svg class="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-gray-400" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
@@ -93,7 +112,7 @@
                             <input id="puid" name="puid" type="search" value="{{ $filters['puid'] ?? '' }}" placeholder="Buscar PUID" data-live-filter="input" class="w-full rounded-xl border-gray-300 bg-white py-2.5 pl-9 pr-3 text-sm focus:border-brand-primary focus:ring-brand-primary/30">
                         </div>
                     </div>
-                    <div>
+                    <div class="min-w-0">
                         <label for="score_filter" class="mb-1 block text-xs font-semibold uppercase tracking-wide text-gray-500">Nota</label>
                         <select id="score_filter" name="score_filter" data-live-filter="change" class="w-full rounded-xl border-gray-300 bg-white py-2.5 text-sm focus:border-brand-primary focus:ring-brand-primary/30">
                             <option value="">Todas</option>
@@ -103,13 +122,13 @@
                             <option value="failed" @selected($filters['score_filter'] === 'failed')>Suspensos (menos de 5)</option>
                         </select>
                     </div>
-                    <label class="flex h-[42px] items-center gap-2 self-end rounded-xl border border-gray-300 bg-white px-3 text-sm font-semibold text-brand-secondary">
+                    <label class="flex min-w-0 h-[42px] items-center gap-2 self-end rounded-xl border border-gray-300 bg-white px-3 text-sm font-semibold text-brand-secondary">
                         <input type="checkbox" name="requires_listening" value="1" data-live-filter="change" @checked($filters['requires_listening']) class="h-4 w-4 rounded border-gray-300 text-brand-primary focus:ring-brand-primary/30">
                         <span>Llamadas a revisar</span>
                     </label>
                 </div>
                 @if ($filterQuery !== [])
-                    <div class="mt-3 flex justify-end">
+                    <div class="mt-4 flex justify-end border-t border-gray-200 pt-3">
                         <a href="{{ route('call-audits.index') }}" data-call-audits-reset class="text-sm font-semibold text-gray-600 underline decoration-gray-300 underline-offset-4 hover:text-brand-secondary">Limpiar filtros</a>
                     </div>
                 @endif

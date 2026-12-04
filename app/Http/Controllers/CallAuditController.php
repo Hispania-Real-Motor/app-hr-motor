@@ -41,6 +41,30 @@ class CallAuditController extends Controller
         'failed',
     ];
 
+    private const CALL_TYPE_FILTERS = [
+        'Venta',
+        'Venta con cambio',
+        'Tasación',
+        'Financiación',
+        'Garantía',
+        'Postventa',
+        'Seguimiento',
+        'Otro',
+        'Sin clasificar',
+    ];
+
+    private const USER_TYPE_COMMERCIALS = 'commercials';
+
+    private const USER_TYPE_CALL_CENTER = 'call_center';
+
+    private const USER_TYPE_ALL = 'all';
+
+    private const USER_TYPE_FILTERS = [
+        self::USER_TYPE_COMMERCIALS,
+        self::USER_TYPE_CALL_CENTER,
+        self::USER_TYPE_ALL,
+    ];
+
     private const RANKING_SORTABLE_COLUMNS = [
         'delegation' => 'Delegación',
         'zone' => 'Zona',
@@ -85,8 +109,14 @@ class CallAuditController extends Controller
         $requiresListeningFilter = $request->boolean('requires_listening');
         $scoreFilter = (string) $request->query('score_filter', '');
         $scoreFilter = in_array($scoreFilter, self::SCORE_FILTERS, true) ? $scoreFilter : null;
+        $callType = (string) $request->query('call_type', '');
+        $callType = in_array($callType, self::CALL_TYPE_FILTERS, true) ? $callType : null;
+        $requestedUserType = (string) $request->query('user_type', '');
+        $userType = in_array($requestedUserType, self::USER_TYPE_FILTERS, true)
+            ? $requestedUserType
+            : self::USER_TYPE_ALL;
 
-        $query = $this->baseAuditQuery()
+        $query = $this->baseAuditQuery($userType)
             ->select([
                 'enreach_call_audits.id',
                 'enreach_call_audits.audit_result',
@@ -129,6 +159,13 @@ class CallAuditController extends Controller
             $query->where('enreach_call_transcriptions.call_puid', 'like', '%' . $puid . '%');
         }
 
+        if ($callType !== null) {
+            $query->whereRaw(
+                $this->callTypeExpression($query->getConnection()->getDriverName()) . ' = ?',
+                [$callType],
+            );
+        }
+
         match ($scoreFilter) {
             'with_score' => $query->whereNotNull('enreach_call_audits.score'),
             'without_score' => $query->whereNull('enreach_call_audits.score'),
@@ -161,6 +198,9 @@ class CallAuditController extends Controller
             'commercialUsers' => $commercialUsers,
             'commercialOptions' => $commercialOptions,
             'zoneOptions' => $zoneOptions,
+            'callTypeOptions' => self::CALL_TYPE_FILTERS,
+            'userType' => $userType,
+            'userTypeOptions' => $this->userTypeOptions(),
             'selectedCommercialLabel' => $commercial !== null
                 ? ($commercialOptions[$commercial]['label'] ?? '')
                 : '',
@@ -172,6 +212,8 @@ class CallAuditController extends Controller
                 'puid' => $puid,
                 'requires_listening' => $requiresListeningFilter,
                 'score_filter' => $scoreFilter,
+                'call_type' => $callType,
+                'user_type' => in_array($requestedUserType, self::USER_TYPE_FILTERS, true) ? $requestedUserType : null,
             ],
             'filterQuery' => array_filter([
                 'zone_id' => $zoneId,
@@ -181,6 +223,8 @@ class CallAuditController extends Controller
                 'puid' => $puid,
                 'requires_listening' => $requiresListeningFilter ? '1' : null,
                 'score_filter' => $scoreFilter,
+                'call_type' => $callType,
+                'user_type' => in_array($requestedUserType, self::USER_TYPE_FILTERS, true) ? $requestedUserType : null,
             ], fn (mixed $value): bool => $value !== null && $value !== ''),
             'sort' => $sort,
             'direction' => $direction,
@@ -202,9 +246,15 @@ class CallAuditController extends Controller
     {
         $this->authorize($request);
 
+        $userType = (string) $request->query('user_type', self::USER_TYPE_COMMERCIALS);
+        $userType = in_array($userType, self::USER_TYPE_FILTERS, true)
+            ? $userType
+            : self::USER_TYPE_COMMERCIALS;
+        $showTerritorialComparisons = $userType !== self::USER_TYPE_CALL_CENTER;
+
         [$dateFrom, $dateTo] = $this->dashboardDateRange($request);
         $dateBounds = $this->auditDateBounds($dateFrom, $dateTo);
-        $query = $this->baseAuditQuery()
+        $query = $this->baseAuditQuery($userType)
             ->where('enreach_call_audits.created_at', '>=', $dateBounds[0])
             ->where('enreach_call_audits.created_at', '<', $dateBounds[1]);
         $zoneOptions = Zone::query()->orderBy('name')->pluck('name', 'id')->all();
@@ -234,6 +284,7 @@ class CallAuditController extends Controller
         $driver = $query->getConnection()->getDriverName();
         $coverageExpression = $this->coverageSortExpression($driver);
         $requiresListeningExpression = $this->requiresListeningExpression($driver);
+        $callTypeDistribution = $this->callTypeDistribution(clone $query);
         $summary = $query
             ->selectRaw('AVG(enreach_call_audits.score) as average_score')
             ->selectRaw('COUNT(enreach_call_audits.score) as computable_count')
@@ -248,17 +299,28 @@ class CallAuditController extends Controller
                 'zone_id' => $zoneId,
                 'date_from' => $dateFrom,
                 'date_to' => $dateTo,
+                'user_type' => $userType,
             ], fn (mixed $value): bool => $value !== null && $value !== ''),
+            'userType' => $userType,
+            'userTypeOptions' => $this->userTypeOptions(),
+            'showTerritorialComparisons' => $showTerritorialComparisons,
             'dateFrom' => $dateFrom,
             'dateTo' => $dateTo,
             'dateMax' => CarbonImmutable::now(config('app.timezone', 'UTC'))->toDateString(),
             'defaultDateFrom' => CarbonImmutable::now(config('app.timezone', 'UTC'))->startOfDay()->subDays(29)->toDateString(),
             'defaultDateTo' => CarbonImmutable::now(config('app.timezone', 'UTC'))->toDateString(),
-            'territorialRows' => $this->territorialComparison($zoneOptions, $dateBounds),
-            'scoreEvolution' => $this->scoreEvolution($zoneOptions, $zoneId),
-            'criteriaCompliance' => $this->criteriaCompliance($zoneId, $dateBounds),
-            'criteriaMatrix' => $this->criteriaComplianceMatrix($zoneOptions, $dateBounds),
-            'delegationRankingRows' => $this->delegationRanking($zoneOptions, $zoneId, $rankingSort, $rankingDirection, $dateBounds),
+            'territorialRows' => $showTerritorialComparisons
+                ? $this->territorialComparison($zoneOptions, $dateBounds, $userType)
+                : [],
+            'callTypeDistribution' => $callTypeDistribution,
+            'scoreEvolution' => $this->scoreEvolution($zoneOptions, $zoneId, $userType),
+            'criteriaCompliance' => $this->criteriaCompliance($zoneId, $dateBounds, $userType),
+            'criteriaMatrix' => $showTerritorialComparisons
+                ? $this->criteriaComplianceMatrix($zoneOptions, $dateBounds, $userType)
+                : ['version' => null, 'excluded_audit_count' => 0, 'blocks' => []],
+            'delegationRankingRows' => $showTerritorialComparisons
+                ? $this->delegationRanking($zoneOptions, $zoneId, $rankingSort, $rankingDirection, $dateBounds, $userType)
+                : [],
             'delegationRankingSort' => $rankingSort,
             'delegationRankingDirection' => $rankingDirection,
             'delegationRankingExpanded' => $rankingExpanded,
@@ -483,14 +545,99 @@ class CallAuditController extends Controller
         abort_unless(app_user_has_admin_permission($request->user(), self::PERMISSION), 403);
     }
 
-    private function baseAuditQuery()
+    private function baseAuditQuery(?string $userType = null)
     {
-        return EnreachCallAudit::query()
+        $query = EnreachCallAudit::query()
             ->join('enreach_call_transcriptions', 'enreach_call_transcriptions.id', '=', 'enreach_call_audits.transcription_id')
             ->where('enreach_call_transcriptions.audited_by_ai', true);
+
+        if ($userType !== null && $userType !== self::USER_TYPE_ALL) {
+            $salesforceIds = $this->salesforceIdsForUserType($userType);
+            $employeeExpression = $this->employeeIdExpression($query->getConnection()->getDriverName());
+
+            if ($salesforceIds->isEmpty()) {
+                $query->whereRaw('1 = 0');
+            } else {
+                $query->whereIn(DB::raw($employeeExpression), $salesforceIds->all());
+            }
+        }
+
+        return $query;
     }
 
-    private function territorialComparison(array $zoneOptions, array $dateBounds): array
+    private function salesforceIdsForUserType(string $userType): Collection
+    {
+        $extraRoles = match ($userType) {
+            self::USER_TYPE_COMMERCIALS => [User::ROLE_COMMERCIAL, User::ROLE_STORE_MANAGER],
+            self::USER_TYPE_CALL_CENTER => [User::ROLE_CALL_CENTER],
+            default => [],
+        };
+
+        if ($extraRoles === []) {
+            return collect();
+        }
+
+        return User::query()
+            ->where('role', User::ROLE_USER)
+            ->whereIn('extra_role', $extraRoles)
+            ->whereNotNull('salesforce_user_id')
+            ->where('salesforce_user_id', '<>', '')
+            ->pluck('salesforce_user_id')
+            ->map(fn (mixed $id): string => trim((string) $id))
+            ->filter()
+            ->unique()
+            ->values();
+    }
+
+    private function userTypeOptions(): array
+    {
+        return [
+            self::USER_TYPE_COMMERCIALS => 'Comerciales',
+            self::USER_TYPE_CALL_CENTER => 'Call Center',
+            self::USER_TYPE_ALL => 'Toda la empresa',
+        ];
+    }
+
+    private function callTypeDistribution($scope): array
+    {
+        $motivoExpression = $this->callTypeExpression($scope->getConnection()->getDriverName());
+        $counts = $scope
+            ->selectRaw("{$motivoExpression} as motivo")
+            ->selectRaw('COUNT(DISTINCT enreach_call_transcriptions.id) as call_count')
+            ->groupBy(DB::raw($motivoExpression))
+            ->get()
+            ->keyBy('motivo');
+        $total = $counts->sum(fn (object $row): int => (int) $row->call_count);
+
+        return collect(self::CALL_TYPE_FILTERS)
+            ->map(function (string $motivo) use ($counts, $total): array {
+                $count = (int) ($counts->get($motivo)?->call_count ?? 0);
+
+                return [
+                    'label' => $motivo,
+                    'count' => $count,
+                    'percentage' => $total > 0 ? ($count / $total) * 100 : 0.0,
+                ];
+            })
+            ->filter(fn (array $row): bool => $row['count'] > 0)
+            ->values()
+            ->all();
+    }
+
+    private function callTypeExpression(string $driver): string
+    {
+        $rawMotivoExpression = $driver === 'pgsql'
+            ? "NULLIF(BTRIM(enreach_call_transcriptions.transcript_raw #>> '{_hrmotor_classification,motivo}'), '')"
+            : "NULLIF(TRIM(json_extract(enreach_call_transcriptions.transcript_raw, '$._hrmotor_classification.motivo')), '')";
+
+        return "CASE
+            WHEN {$rawMotivoExpression} IN ('Venta', 'Venta con cambio', 'Tasación', 'Financiación', 'Garantía', 'Postventa', 'Seguimiento', 'Otro') THEN {$rawMotivoExpression}
+            WHEN {$rawMotivoExpression} IS NULL THEN 'Sin clasificar'
+            ELSE 'Otro'
+        END";
+    }
+
+    private function territorialComparison(array $zoneOptions, array $dateBounds, ?string $userType = null): array
     {
         $users = User::query()
             ->whereNotNull('salesforce_user_id')
@@ -521,7 +668,7 @@ class CallAuditController extends Controller
         $employeeIds = $employeeToZone->keys()->all();
 
         if ($employeeIds !== []) {
-            $query = $this->baseAuditQuery();
+            $query = $this->baseAuditQuery($userType);
             $query
                 ->where('enreach_call_audits.created_at', '>=', $dateBounds[0])
                 ->where('enreach_call_audits.created_at', '<', $dateBounds[1]);
@@ -590,7 +737,7 @@ class CallAuditController extends Controller
         return $rows;
     }
 
-    private function scoreEvolution(array $zoneOptions, ?int $selectedZoneId): array
+    private function scoreEvolution(array $zoneOptions, ?int $selectedZoneId, ?string $userType = null): array
     {
         $displayTimezone = config('app.timezone', 'UTC');
         $storageTimezone = config('database.connections.enreach_ai.timezone', 'UTC');
@@ -645,7 +792,7 @@ class CallAuditController extends Controller
             ->map(fn (array $zones): int => (int) array_key_first($zones));
         $statsByMonth = [];
 
-        $query = $this->baseAuditQuery()
+        $query = $this->baseAuditQuery($userType)
             ->where('enreach_call_audits.created_at', '>=', $dateBounds[0])
             ->where('enreach_call_audits.created_at', '<', $dateBounds[1]);
         $driver = $query->getConnection()->getDriverName();
@@ -735,9 +882,9 @@ class CallAuditController extends Controller
      * filter. The PostgreSQL path expands and aggregates JSONB in the server;
      * the SQLite branch is only a compatibility fallback for the test suite.
      */
-    private function criteriaCompliance(?int $zoneId, array $dateBounds): array
+    private function criteriaCompliance(?int $zoneId, array $dateBounds, ?string $userType = null): array
     {
-        $scope = $this->baseAuditQuery()
+        $scope = $this->baseAuditQuery($userType)
             ->where('enreach_call_audits.created_at', '>=', $dateBounds[0])
             ->where('enreach_call_audits.created_at', '<', $dateBounds[1]);
 
@@ -873,9 +1020,9 @@ class CallAuditController extends Controller
         return $query->get()->map(fn ($row): array => (array) $row)->all();
     }
 
-    private function criteriaComplianceMatrix(array $zoneOptions, array $dateBounds): array
+    private function criteriaComplianceMatrix(array $zoneOptions, array $dateBounds, ?string $userType = null): array
     {
-        $scope = $this->baseAuditQuery()
+        $scope = $this->baseAuditQuery($userType)
             ->where('enreach_call_audits.created_at', '>=', $dateBounds[0])
             ->where('enreach_call_audits.created_at', '<', $dateBounds[1]);
         $driver = $scope->getConnection()->getDriverName();
@@ -1163,7 +1310,7 @@ class CallAuditController extends Controller
         return array_values($rows);
     }
 
-    private function delegationRanking(array $zoneOptions, ?int $zoneId, string $sort, string $direction, array $dateBounds): array
+    private function delegationRanking(array $zoneOptions, ?int $zoneId, string $sort, string $direction, array $dateBounds, ?string $userType = null): array
     {
         $dealershipQuery = Dealership::query()
             ->when($zoneId !== null, fn ($query) => $query->where('zone_id', $zoneId))
@@ -1199,7 +1346,7 @@ class CallAuditController extends Controller
         $employeeIds = $employeeToDealership->keys()->all();
 
         if ($employeeIds !== []) {
-            $query = $this->baseAuditQuery();
+            $query = $this->baseAuditQuery($userType);
             $query
                 ->where('enreach_call_audits.created_at', '>=', $dateBounds[0])
                 ->where('enreach_call_audits.created_at', '<', $dateBounds[1]);

@@ -149,6 +149,130 @@ class CallAuditsTest extends TestCase
             ->assertSee('name="requires_listening" value="1" data-live-filter="change" checked', false);
     }
 
+    public function test_dashboard_call_type_chart_counts_visible_calls_including_historical_classifications_and_zone_filter(): void
+    {
+        $viewer = User::factory()->create(['role' => User::ROLE_MANAGER, 'extra_role' => null]);
+        $this->grant($viewer);
+        $zone = Zone::query()->create(['name' => 'Zona Tipologías']);
+        $dealership = Dealership::factory()->create(['zone_id' => $zone->id]);
+        $commercial = User::factory()->create([
+            'salesforce_user_id' => 'SF-TIPOLOGIAS',
+            'dealership_id' => $dealership->id,
+        ]);
+
+        $createCall = function (string $puid, ?string $motivo, string $rulesVersion, ?string $employeeId = null): void {
+            $transcription = $this->createTranscription($puid);
+            $transcription->forceFill([
+                'transcript_raw' => [
+                    '_hrmotor_classification' => [
+                        'motivo' => $motivo,
+                        'intencion' => null,
+                        'esLlamadaPrueba' => null,
+                    ],
+                ],
+            ])->save();
+            EnreachCallAudit::query()->create([
+                'transcription_id' => $transcription->id,
+                'rules_version' => $rulesVersion,
+                'audit_result' => $employeeId === null ? [] : ['attribution' => ['employeeId' => $employeeId]],
+            ]);
+        };
+
+        $createCall('PUID-TIPO-VENTA', 'Venta', 'llamadas-tipologia-v1-20261204', 'SF-TIPOLOGIAS');
+        $createCall('PUID-TIPO-HISTORICA', 'Postventa', 'llamadas-tipologia-salesforce-v1-20261204', 'SF-TIPOLOGIAS');
+        $createCall('PUID-TIPO-SIN-CLASIFICAR', null, 'llamadas-tipologia-salesforce-v1-20261204', 'SF-FUERA-ZONA');
+
+        $global = $this->actingAs($viewer)->get(route('call-audits.dashboard'))
+            ->assertOk()
+            ->assertSee('Llamadas por tipo')
+            ->assertSee('Venta')
+            ->assertSee('Postventa')
+            ->assertSee('Sin clasificar')
+            ->assertSee('1 · 33,3%', false);
+        $this->assertSame(1, substr_count((string) $global->getContent(), 'data-call-audits-call-type-body'));
+
+        $this->get(route('call-audits.dashboard', ['zone_id' => $zone->id]))
+            ->assertOk()
+            ->assertSee('Llamadas por tipo')
+            ->assertSee('2 llamadas en total')
+            ->assertSee('Venta')
+            ->assertSee('Postventa')
+            ->assertDontSee('Sin clasificar');
+    }
+
+    public function test_dashboard_user_type_filter_scopes_metrics_and_hides_only_territorial_comparisons_for_call_center(): void
+    {
+        $viewer = User::factory()->create(['role' => User::ROLE_MANAGER, 'extra_role' => null]);
+        $this->grant($viewer);
+        $commercial = User::factory()->create([
+            'role' => User::ROLE_USER,
+            'extra_role' => User::ROLE_COMMERCIAL,
+            'salesforce_user_id' => 'SF-USER-TYPE-COMMERCIAL',
+        ]);
+        $callCenter = User::factory()->create([
+            'role' => User::ROLE_USER,
+            'extra_role' => User::ROLE_CALL_CENTER,
+            'salesforce_user_id' => 'SF-USER-TYPE-CALL-CENTER',
+        ]);
+
+        foreach ([
+            ['puid' => 'PUID-USER-TYPE-COMMERCIAL', 'employeeId' => $commercial->salesforce_user_id, 'motivo' => 'Venta'],
+            ['puid' => 'PUID-USER-TYPE-CALL-CENTER', 'employeeId' => $callCenter->salesforce_user_id, 'motivo' => 'Postventa'],
+        ] as $item) {
+            $transcription = $this->createTranscription($item['puid']);
+            $transcription->forceFill([
+                'transcript_raw' => ['_hrmotor_classification' => ['motivo' => $item['motivo']]],
+            ])->save();
+            EnreachCallAudit::query()->create([
+                'transcription_id' => $transcription->id,
+                'audit_result' => ['attribution' => ['employeeId' => $item['employeeId']]],
+            ]);
+        }
+
+        $this->actingAs($viewer)->get(route('call-audits.dashboard'))
+            ->assertOk()
+            ->assertSee('Comerciales')
+            ->assertSee('1 llamada en total')
+            ->assertSee('Venta')
+            ->assertDontSee('Postventa');
+
+        $this->get(route('call-audits.dashboard', ['user_type' => 'call_center']))
+            ->assertOk()
+            ->assertSee('Call Center')
+            ->assertSee('1 llamada en total')
+            ->assertSee('Postventa')
+            ->assertDontSee('Venta')
+            ->assertDontSee('Comparativa territorial')
+            ->assertDontSee('Ranking de delegaciones')
+            ->assertDontSee('Matriz de cumplimiento por zona');
+
+        $this->get(route('call-audits.dashboard', ['user_type' => 'all']))
+            ->assertOk()
+            ->assertSee('Toda la empresa')
+            ->assertSee('2 llamadas en total')
+            ->assertSee('Venta')
+            ->assertSee('Postventa')
+            ->assertSee('Comparativa territorial')
+            ->assertSee('Ranking de delegaciones')
+            ->assertSee('Matriz de cumplimiento por zona');
+
+        $this->get(route('call-audits.index'))
+            ->assertOk()
+            ->assertSee('option value="all" selected', false)
+            ->assertSee('PUID-USER-TYPE-COMMERCIAL')
+            ->assertSee('PUID-USER-TYPE-CALL-CENTER');
+
+        $this->get(route('call-audits.index', ['user_type' => 'commercials']))
+            ->assertOk()
+            ->assertSee('option value="commercials" selected', false)
+            ->assertSee('PUID-USER-TYPE-COMMERCIAL')
+            ->assertDontSee('PUID-USER-TYPE-CALL-CENTER');
+
+        $this->getJson(route('call-audits.index', ['user_type' => 'call_center', 'ajax' => 1]))
+            ->assertOk()
+            ->assertJsonPath('total', 1);
+    }
+
     public function test_dashboard_date_range_defaults_to_thirty_days_and_rejects_invalid_ranges(): void
     {
         $user = User::factory()->create(['role' => User::ROLE_MANAGER, 'extra_role' => null]);
@@ -869,6 +993,21 @@ class CallAuditsTest extends TestCase
             'dealership_id' => $dealership->id,
         ]);
 
+        // El resultado antiguo se crea primero: la selección de versión debe
+        // elegir el nuevo contrato por ser la auditoría más reciente.
+        EnreachCallAudit::query()->create([
+            'transcription_id' => $this->createTranscription('PUID-CONTRACT-OLD')->id,
+            'rules_version' => 'llamadas-comerciales-15-v4-20261127',
+            'audit_result' => [
+                'evaluation' => ['criterios' => [[
+                    'id' => 'C06',
+                    'nombre' => 'Nombre antiguo de C06',
+                    'bloque' => 'BLOQUE ANTIGUO',
+                    'valoracion' => 'No cumple',
+                ]]],
+            ],
+        ]);
+
         $fixture = json_decode(
             file_get_contents(base_path('tests/Fixtures/call-audits/example-audit-13.json')),
             true,
@@ -884,27 +1023,20 @@ class CallAuditsTest extends TestCase
             'audit_result' => $fixture,
         ]);
 
-        EnreachCallAudit::query()->create([
-            'transcription_id' => $this->createTranscription('PUID-CONTRACT-OLD')->id,
-            'rules_version' => 'llamadas-comerciales-15-v4-20261127',
-            'audit_result' => [
-                'evaluation' => ['criterios' => [[
-                    'id' => 'C06',
-                    'nombre' => 'Nombre antiguo de C06',
-                    'bloque' => 'BLOQUE ANTIGUO',
-                    'valoracion' => 'No cumple',
-                ]]],
-            ],
-        ]);
+        $response = $this->actingAs($viewer)->get(route('call-audits.dashboard'));
 
-        $this->actingAs($viewer)->get(route('call-audits.dashboard'))
-            ->assertOk()
+        $response->assertOk()
             ->assertSee('llamadas-comerciales-13-v1-20261202')
             ->assertSee('Claridad, precisión y calidad de la comunicación')
             ->assertSee('Zona contrato 13')
-            ->assertSee('C15 · Argumenta el valor de los productos')
             ->assertSee('1 auditoría excluida por versión anterior.')
+            ->assertDontSee('C02')
+            ->assertDontSee('C14')
             ->assertDontSee('Nombre antiguo de C06');
+
+        foreach (['C01', 'C03', 'C04', 'C05', 'C06', 'C07', 'C08', 'C09', 'C10', 'C11', 'C12', 'C13', 'C15'] as $criterionId) {
+            $response->assertSee($criterionId);
+        }
     }
 
     public function test_not_applicable_criteria_show_only_justification(): void
@@ -1295,6 +1427,51 @@ class CallAuditsTest extends TestCase
             ->assertJsonPath('total', 1);
 
         $this->assertStringContainsString('PUID-AJAX', (string) $response->json('html'));
+    }
+
+    public function test_call_type_filter_uses_transcription_motivo_and_is_preserved_in_dashboard_links(): void
+    {
+        $user = User::factory()->create(['role' => User::ROLE_MANAGER, 'extra_role' => null]);
+        $this->grant($user);
+
+        foreach ([['puid' => 'PUID-TYPE-OTHER', 'motivo' => 'Otro'], ['puid' => 'PUID-TYPE-UNCLASSIFIED', 'motivo' => null]] as $item) {
+            $transcription = $this->createTranscription($item['puid']);
+            $transcription->forceFill([
+                'transcript_raw' => ['_hrmotor_classification' => ['motivo' => $item['motivo']]],
+            ])->save();
+            EnreachCallAudit::query()->create([
+                'transcription_id' => $transcription->id,
+                'audit_result' => [],
+            ]);
+        }
+
+        $listResponse = $this->actingAs($user)
+            ->get(route('call-audits.index', ['call_type' => 'Otro']))
+            ->assertOk()
+            ->assertSee('option value="Otro" selected', false)
+            ->assertSee('PUID-TYPE-OTHER')
+            ->assertDontSee('PUID-TYPE-UNCLASSIFIED')
+            ->assertSee('call_type=Otro', false);
+        foreach (['Venta', 'Venta con cambio', 'Tasación', 'Financiación', 'Garantía', 'Postventa', 'Seguimiento', 'Otro', 'Sin clasificar'] as $callType) {
+            $this->assertStringContainsString('value="' . $callType . '"', (string) $listResponse->getContent());
+        }
+
+        $ajaxResponse = $this->getJson(route('call-audits.index', ['call_type' => 'Sin clasificar', 'ajax' => 1]))
+            ->assertOk()
+            ->assertJsonPath('total', 1);
+        $this->assertStringContainsString('PUID-TYPE-UNCLASSIFIED', (string) $ajaxResponse->json('html'));
+
+        $this->get(route('call-audits.dashboard', [
+            'date_from' => now()->subDay()->toDateString(),
+            'date_to' => now()->toDateString(),
+        ]))
+            ->assertOk()
+            ->assertSee(route('call-audits.index', [
+                'date_from' => now()->subDay()->toDateString(),
+                'date_to' => now()->toDateString(),
+                'user_type' => 'commercials',
+                'call_type' => 'Otro',
+            ]), false);
     }
 
     public function test_list_highlights_listening_required_without_inferencing_it_from_score(): void

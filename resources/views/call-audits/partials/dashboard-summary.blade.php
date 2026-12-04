@@ -1,7 +1,7 @@
 <section data-call-audits-dashboard-summary aria-busy="false" aria-labelledby="call-audits-summary" class="rounded-3xl border border-gray-200 bg-white p-5 shadow-sm sm:p-6">
     <h2 id="call-audits-summary" class="sr-only">Resumen de auditorías IA de llamadas</h2>
     <form method="GET" action="{{ route('call-audits.dashboard') }}" data-call-audits-dashboard-filter-form data-default-date-from="{{ $defaultDateFrom }}" data-default-date-to="{{ $defaultDateTo }}" class="mb-6 border-b border-gray-100 pb-6">
-        <div class="grid gap-3 sm:grid-cols-4">
+        <div class="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
             <div>
                 <label for="call-audits-zone" class="mb-1.5 block text-xs font-semibold uppercase tracking-wide text-gray-500">Zona</label>
                 <select
@@ -13,6 +13,14 @@
                     <option value="">Todas las zonas</option>
                     @foreach ($zoneOptions as $zoneOptionId => $zoneOptionName)
                         <option value="{{ $zoneOptionId }}" @selected($selectedZoneId === $zoneOptionId)>{{ $zoneOptionName }}</option>
+                    @endforeach
+                </select>
+            </div>
+            <div>
+                <label for="call-audits-user-type" class="mb-1.5 block text-xs font-semibold uppercase tracking-wide text-gray-500">Tipo de usuario</label>
+                <select id="call-audits-user-type" name="user_type" data-call-audits-user-type-filter class="w-full rounded-xl border border-gray-300 bg-gray-50 px-3 py-2.5 pr-10 text-sm text-brand-secondary shadow-sm focus:border-brand-primary focus:bg-white focus:outline-none focus:ring-2 focus:ring-brand-primary/30">
+                    @foreach ($userTypeOptions as $userTypeOption => $userTypeLabel)
+                        <option value="{{ $userTypeOption }}" @selected($userType === $userTypeOption)>{{ $userTypeLabel }}</option>
                     @endforeach
                 </select>
             </div>
@@ -53,9 +61,14 @@
             <p class="mt-1 text-xs text-gray-500">Requieren escucha del responsable</p>
         </a>
     </div>
-    @include('call-audits.partials.territorial-comparison')
-    @include('call-audits.partials.delegation-ranking')
+    @if ($showTerritorialComparisons)
+        @include('call-audits.partials.territorial-comparison')
+        @include('call-audits.partials.delegation-ranking')
+    @endif
     @include('call-audits.partials.score-evolution')
+    @include('call-audits.partials.call-type-distribution')
     @include('call-audits.partials.criteria-compliance')
-    @include('call-audits.partials.criteria-matrix')
+    @if ($showTerritorialComparisons)
+        @include('call-audits.partials.criteria-matrix')
+    @endif
 </section>
