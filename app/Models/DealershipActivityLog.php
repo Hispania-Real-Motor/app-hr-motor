@@ -16,6 +16,10 @@ class DealershipActivityLog extends Model
 
     public const ACTION_DELETED = 'deleted';
 
+    public const ACTION_DEACTIVATED = 'deactivated';
+
+    public const ACTION_REACTIVATED = 'reactivated';
+
     public $timestamps = false;
 
     protected $fillable = [
@@ -55,6 +59,8 @@ class DealershipActivityLog extends Model
             self::ACTION_CREATED => 'Alta',
             self::ACTION_UPDATED => 'Edicion',
             self::ACTION_DELETED => 'Eliminacion',
+            self::ACTION_DEACTIVATED => 'Desactivacion',
+            self::ACTION_REACTIVATED => 'Reactivacion',
             default => ucfirst((string) $this->action),
         };
     }

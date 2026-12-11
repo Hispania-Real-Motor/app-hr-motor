@@ -53,7 +53,7 @@ class AdminOverviewWidget extends BaseWidget
                 ->icon('heroicon-o-user-group'),
             AdminOverviewStat::make('Delegaciones activas', $this->safeCount(
                 'active_dealerships',
-                fn (): int => Dealership::query()->count(),
+                fn (): int => Dealership::query()->where('is_active', true)->count(),
             ))
                 ->icon('heroicon-o-building-office-2'),
             AdminOverviewStat::make('Incidencias resueltas', $this->safeCount(

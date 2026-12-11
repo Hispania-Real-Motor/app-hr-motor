@@ -103,7 +103,7 @@ class ZoneResource extends Resource
                 ->multiple()
                 ->searchable()
                 ->preload()
-                ->options(fn (): array => app(ZoneManagementService::class)->allDealershipOptions())
+                ->options(fn (Select $component): array => app(ZoneManagementService::class)->allDealershipOptions($component->getRecord()))
                 ->disableOptionWhen(
                     fn (Select $component, string $value): bool => app(ZoneManagementService::class)->isDealershipAssignedElsewhere(
                         (int) $value,
