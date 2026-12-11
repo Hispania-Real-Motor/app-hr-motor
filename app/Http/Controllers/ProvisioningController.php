@@ -103,7 +103,10 @@ class ProvisioningController extends Controller
         return [
             'availableBaseRoles' => $availableBaseRoles,
             'availableExtraRoles' => array_keys(User::extraRoleLabels()),
-            'availableDealerships' => Dealership::query()->orderBy('name')->get(),
+            'availableDealerships' => Dealership::query()
+                ->where('is_active', true)
+                ->orderBy('name')
+                ->get(),
         ];
     }
 }

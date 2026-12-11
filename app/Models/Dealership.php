@@ -26,7 +26,15 @@ class Dealership extends Model
         'google_business_profile_location_name',
         'google_business_profile_location_title',
         'zone_id',
+        'is_active',
     ];
+
+    protected function casts(): array
+    {
+        return [
+            'is_active' => 'boolean',
+        ];
+    }
 
     protected static function booted(): void
     {

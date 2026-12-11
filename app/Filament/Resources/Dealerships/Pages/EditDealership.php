@@ -7,6 +7,7 @@ use App\Models\Dealership;
 use App\Models\DealershipActivityLog;
 use App\Models\User;
 use App\Services\DealershipActivityLogWriter;
+use Filament\Actions\Action;
 use Filament\Actions\DeleteAction;
 use Filament\Resources\Pages\EditRecord;
 
@@ -21,6 +22,24 @@ class EditDealership extends EditRecord
     protected function getHeaderActions(): array
     {
         return [
+            Action::make('deactivate')
+                ->label('Desactivar delegación')
+                ->icon('heroicon-o-pause-circle')
+                ->color('warning')
+                ->visible(fn (): bool => (bool) $this->getRecord()->is_active)
+                ->requiresConfirmation()
+                ->modalHeading('Desactivar delegación')
+                ->modalDescription('La delegación seguirá disponible para consultar sus datos históricos y usuarios asignados, pero no podrá seleccionarse para nuevas asignaciones. ¿Quieres continuar?')
+                ->action(fn (): bool => DealershipResource::changeActiveState($this->getRecord(), false)),
+            Action::make('reactivate')
+                ->label('Reactivar delegación')
+                ->icon('heroicon-o-play-circle')
+                ->color('success')
+                ->visible(fn (): bool => ! (bool) $this->getRecord()->is_active)
+                ->requiresConfirmation()
+                ->modalHeading('Reactivar delegación')
+                ->modalDescription('La delegación volverá a estar disponible para nuevas asignaciones. ¿Quieres continuar?')
+                ->action(fn (): bool => DealershipResource::changeActiveState($this->getRecord(), true)),
             DeleteAction::make()
                 ->label('Borrar')
                 ->disabled(fn (): bool => $this->getRecord()->users()->exists())

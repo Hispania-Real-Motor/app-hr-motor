@@ -7,6 +7,7 @@ use App\Filament\Resources\Dealerships\Pages\EditDealership;
 use App\Models\Dealership;
 use App\Models\DealershipActivityLog;
 use App\Models\User;
+use App\Filament\Resources\Dealerships\DealershipResource;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\File;
@@ -134,5 +135,64 @@ class FilamentDealershipManagementTest extends TestCase
             ->assertOk()
             ->assertDownload()
             ->assertHeader('Content-Type', 'text/csv; charset=UTF-8');
+    }
+
+    public function test_admin_can_deactivate_and_reactivate_dealership_with_assigned_users_and_logs(): void
+    {
+        $admin = User::factory()->create(['role' => User::ROLE_ADMIN]);
+        $dealership = Dealership::factory()->create([
+            'salesforce_id' => 'DLR-STATUS-001',
+            'is_active' => true,
+        ]);
+        $user = User::factory()->create(['dealership_id' => $dealership->id]);
+
+        Livewire::actingAs($admin);
+
+        Livewire::test(EditDealership::class, ['record' => $dealership->getKey()])
+            ->callAction('deactivate');
+
+        $dealership->refresh();
+        $this->assertFalse($dealership->is_active);
+        $this->assertSame('DLR-STATUS-001', $dealership->salesforce_id);
+        $this->assertSame($dealership->id, $user->refresh()->dealership_id);
+        $this->assertDatabaseHas('dealership_activity_logs', [
+            'target_dealership_id' => $dealership->id,
+            'action' => DealershipActivityLog::ACTION_DEACTIVATED,
+        ]);
+
+        Livewire::test(EditDealership::class, ['record' => $dealership->getKey()])
+            ->callAction('reactivate');
+
+        $this->assertTrue($dealership->refresh()->is_active);
+        $this->assertDatabaseHas('dealership_activity_logs', [
+            'target_dealership_id' => $dealership->id,
+            'action' => DealershipActivityLog::ACTION_REACTIVATED,
+        ]);
+    }
+
+    public function test_dealership_team_count_includes_only_active_users(): void
+    {
+        $dealership = Dealership::factory()->create();
+
+        User::factory()->create([
+            'dealership_id' => $dealership->id,
+            'is_active' => true,
+            'disabled_at' => null,
+        ]);
+        User::factory()->create([
+            'dealership_id' => $dealership->id,
+            'is_active' => false,
+            'disabled_at' => now(),
+        ]);
+        User::factory()->create([
+            'dealership_id' => $dealership->id,
+            'is_active' => false,
+            'disabled_at' => null,
+        ]);
+
+        $listedDealership = DealershipResource::getEloquentQuery()->findOrFail($dealership->id);
+
+        $this->assertSame(1, (int) $listedDealership->users_count);
+        $this->assertCount(3, $dealership->users()->get());
     }
 }
