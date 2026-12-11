@@ -9,9 +9,16 @@ use App\Models\ZoneActivityLog;
 
 class ZoneManagementService
 {
-    public function allDealershipOptions(): array
+    public function allDealershipOptions(?Zone $zone = null): array
     {
         return Dealership::query()
+            ->where(function ($query) use ($zone): void {
+                $query->where('is_active', true);
+
+                if ($zone && ($dealershipIds = $zone->dealerships()->pluck('id')->all()) !== []) {
+                    $query->orWhereIn('id', $dealershipIds);
+                }
+            })
             ->orderBy('name')
             ->pluck('name', 'id')
             ->all();
@@ -21,6 +28,7 @@ class ZoneManagementService
     {
         return Dealership::query()
             ->with('zone')
+            ->where('is_active', true)
             ->where(function ($query) use ($zone): void {
                 $query->whereNull('zone_id');
 

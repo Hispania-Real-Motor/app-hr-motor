@@ -69,6 +69,8 @@ class ListDealershipLogs extends Page implements HasTable
                                 DealershipActivityLog::ACTION_CREATED => 'Alta',
                                 DealershipActivityLog::ACTION_UPDATED => 'Edición',
                                 DealershipActivityLog::ACTION_DELETED => 'Eliminación',
+                                DealershipActivityLog::ACTION_DEACTIVATED => 'Desactivación',
+                                DealershipActivityLog::ACTION_REACTIVATED => 'Reactivación',
                             ])
                             ->placeholder('Todas las acciones'),
                     ])
@@ -126,6 +128,8 @@ class ListDealershipLogs extends Page implements HasTable
                         'Alta' => 'success',
                         'Edición' => 'warning',
                         'Eliminación' => 'danger',
+                        'Desactivación' => 'warning',
+                        'Reactivación' => 'success',
                         default => 'gray',
                     })
                     ->sortable(query: function (Builder $query, string $direction): Builder {
@@ -186,6 +190,8 @@ class ListDealershipLogs extends Page implements HasTable
                 DealershipActivityLog::ACTION_CREATED => 'Alta de delegación',
                 DealershipActivityLog::ACTION_UPDATED => 'Sin cambios adicionales registrados',
                 DealershipActivityLog::ACTION_DELETED => 'Eliminación de delegación',
+                DealershipActivityLog::ACTION_DEACTIVATED => 'Desactivación de delegación',
+                DealershipActivityLog::ACTION_REACTIVATED => 'Reactivación de delegación',
                 default => 'Sin detalles registrados',
             };
         }

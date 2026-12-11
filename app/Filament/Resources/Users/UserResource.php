@@ -289,7 +289,21 @@ class UserResource extends Resource
                 ]),
             Select::make('dealership_id')
                 ->label('Delegación')
-                ->relationship('assignedDealership', 'name')
+                ->options(function (Select $component): array {
+                    $currentDealershipId = $component->getRecord()?->dealership_id;
+
+                    return Dealership::query()
+                        ->where(function (Builder $query) use ($currentDealershipId): void {
+                            $query->where('is_active', true);
+
+                            if ($currentDealershipId !== null) {
+                                $query->orWhere('id', $currentDealershipId);
+                            }
+                        })
+                        ->orderBy('name')
+                        ->pluck('name', 'id')
+                        ->all();
+                })
                 ->searchable()
                 ->preload()
                 ->placeholder('No aplica'),

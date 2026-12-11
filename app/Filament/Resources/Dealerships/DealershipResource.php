@@ -7,6 +7,9 @@ use App\Filament\Resources\Dealerships\Pages\CreateDealership;
 use App\Filament\Resources\Dealerships\Pages\ListDealershipLogs;
 use App\Filament\Resources\Dealerships\Pages\ListDealerships;
 use App\Models\Dealership;
+use App\Models\DealershipActivityLog;
+use App\Models\User;
+use App\Services\DealershipActivityLogWriter;
 use BackedEnum;
 use Filament\Actions\Action;
 use Filament\Actions\CreateAction;
@@ -88,7 +91,44 @@ class DealershipResource extends Resource
     public static function getEloquentQuery(): Builder
     {
         return parent::getEloquentQuery()
-            ->withCount('users');
+            ->withCount([
+                'users as users_count' => fn (Builder $query): Builder => $query
+                    ->where('is_active', true)
+                    ->whereNull('disabled_at'),
+            ]);
+    }
+
+    public static function changeActiveState(Dealership $dealership, bool $isActive): bool
+    {
+        abort_unless(static::canEdit($dealership), 403);
+
+        if ((bool) $dealership->is_active === $isActive) {
+            return false;
+        }
+
+        $actor = auth()->user();
+
+        if (! $actor instanceof User) {
+            return false;
+        }
+
+        $dealership->forceFill(['is_active' => $isActive])->save();
+
+        app(DealershipActivityLogWriter::class)->record(
+            actor: $actor,
+            dealership: $dealership,
+            action: $isActive
+                ? DealershipActivityLog::ACTION_REACTIVATED
+                : DealershipActivityLog::ACTION_DEACTIVATED,
+            changes: [
+                'Estado' => [
+                    'from' => $isActive ? 'Desactivada' : 'Activa',
+                    'to' => $isActive ? 'Activa' : 'Desactivada',
+                ],
+            ],
+        );
+
+        return true;
     }
 
     public static function form(Schema $schema): Schema
@@ -179,6 +219,14 @@ class DealershipResource extends Resource
                     ->grow(false)
                     ->width('18rem')
                     ->placeholder('Sin configurar'),
+                TextColumn::make('is_active')
+                    ->label('Estado')
+                    ->formatStateUsing(fn (bool $state): string => $state ? 'Activa' : 'Desactivada')
+                    ->badge()
+                    ->color(fn (bool $state): string => $state ? 'success' : 'gray')
+                    ->sortable()
+                    ->grow(false)
+                    ->width('10rem'),
                 TextColumn::make('users_count')
                     ->label('Equipo')
                     ->state(function (Dealership $record): string {
@@ -213,6 +261,24 @@ class DealershipResource extends Resource
                 EditAction::make()
                     ->label('Editar')
                     ->icon('heroicon-o-pencil-square'),
+                Action::make('deactivate')
+                    ->label('Desactivar')
+                    ->icon('heroicon-o-pause-circle')
+                    ->color('warning')
+                    ->visible(fn (Dealership $record): bool => (bool) $record->is_active)
+                    ->requiresConfirmation()
+                    ->modalHeading('Desactivar delegación')
+                    ->modalDescription('La delegación seguirá disponible para consultar sus datos históricos y usuarios asignados, pero no podrá seleccionarse para nuevas asignaciones. ¿Quieres continuar?')
+                    ->action(fn (Dealership $record): bool => static::changeActiveState($record, false)),
+                Action::make('reactivate')
+                    ->label('Reactivar')
+                    ->icon('heroicon-o-play-circle')
+                    ->color('success')
+                    ->visible(fn (Dealership $record): bool => ! (bool) $record->is_active)
+                    ->requiresConfirmation()
+                    ->modalHeading('Reactivar delegación')
+                    ->modalDescription('La delegación volverá a estar disponible para nuevas asignaciones. ¿Quieres continuar?')
+                    ->action(fn (Dealership $record): bool => static::changeActiveState($record, true)),
                 DeleteAction::make()
                     ->label('Borrar')
                     ->icon('heroicon-o-trash')

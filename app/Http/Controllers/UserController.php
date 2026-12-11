@@ -101,7 +101,10 @@ class UserController extends Controller
             ? array_keys(User::baseRoleLabels())
             : [User::ROLE_USER];
         $availableExtraRoles = array_keys(User::extraRoleLabels());
-        $availableDealerships = Dealership::query()->orderBy('name')->get();
+        $availableDealerships = Dealership::query()
+            ->where('is_active', true)
+            ->orderBy('name')
+            ->get();
 
         return view('users.create', compact('availableBaseRoles', 'availableExtraRoles', 'availableDealerships'));
     }
@@ -330,7 +333,12 @@ class UserController extends Controller
             ? array_keys(User::baseRoleLabels())
             : [User::ROLE_USER];
         $availableExtraRoles = array_keys(User::extraRoleLabels());
-        $availableDealerships = Dealership::query()->orderBy('name')->get();
+        $availableDealerships = Dealership::query()
+            ->where(function ($query) use ($user): void {
+                $query->where('is_active', true)->orWhere('id', $user->dealership_id);
+            })
+            ->orderBy('name')
+            ->get();
 
         return view('users.edit', compact('user', 'availableBaseRoles', 'availableExtraRoles', 'availableDealerships'));
     }
