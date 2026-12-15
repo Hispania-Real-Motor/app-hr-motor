@@ -39,7 +39,7 @@ use App\Services\LeaderboardTrendService;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Route;
 use Illuminate\Support\Facades\Schema;
-use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Facades\File;
 
 Route::get('/reset-password', function () {
     return redirect()->route('password.request');
@@ -1495,11 +1495,10 @@ Route::middleware('auth')->group(function () {
 
     Route::get('/empresa/organigrama/pdf', function (\Illuminate\Http\Request $request) {
         $pdfPath = config('services.company.organigram_pdf_path');
-        $disk = Storage::disk('local');
+        $absolutePath = base_path($pdfPath);
 
-        abort_unless($disk->exists($pdfPath), 404);
+        abort_unless(File::isFile($absolutePath), 404);
 
-        $absolutePath = $disk->path($pdfPath);
         $headers = ['Content-Type' => 'application/pdf'];
 
         return $request->boolean('download')
@@ -1514,7 +1513,7 @@ Route::middleware('auth')->group(function () {
 
         return view('empresa.index', [
             'myMapsEmbedUrl' => config('services.company.my_maps_embed_url'),
-            'organigramPdfAvailable' => Storage::disk('local')->exists($pdfPath),
+            'organigramPdfAvailable' => File::isFile(base_path($pdfPath)),
             'organigramPdfUrl' => route('empresa.organigrama.pdf'),
             'organigramPdfDownloadUrl' => route('empresa.organigrama.pdf', ['download' => 1]),
         ]);
