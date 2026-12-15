@@ -39,6 +39,7 @@ use App\Services\LeaderboardTrendService;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Route;
 use Illuminate\Support\Facades\Schema;
+use Illuminate\Support\Facades\File;
 
 Route::get('/reset-password', function () {
     return redirect()->route('password.request');
@@ -1492,9 +1493,29 @@ Route::middleware('auth')->group(function () {
         return view('videos', compact('videos'));
     })->name('videos');
 
+    Route::get('/empresa/organigrama/pdf', function (\Illuminate\Http\Request $request) {
+        $pdfPath = config('services.company.organigram_pdf_path');
+        $absolutePath = base_path($pdfPath);
+
+        abort_unless(File::isFile($absolutePath), 404);
+
+        $headers = ['Content-Type' => 'application/pdf'];
+
+        return $request->boolean('download')
+            ? response()->download($absolutePath, 'Organigrama_HR_Motor.pdf', $headers)
+            : response()->file($absolutePath, array_merge($headers, [
+                'Content-Disposition' => 'inline; filename="Organigrama_HR_Motor.pdf"',
+            ]));
+    })->name('empresa.organigrama.pdf');
+
     Route::get('/empresa', function () {
+        $pdfPath = config('services.company.organigram_pdf_path');
+
         return view('empresa.index', [
             'myMapsEmbedUrl' => config('services.company.my_maps_embed_url'),
+            'organigramPdfAvailable' => File::isFile(base_path($pdfPath)),
+            'organigramPdfUrl' => route('empresa.organigrama.pdf'),
+            'organigramPdfDownloadUrl' => route('empresa.organigrama.pdf', ['download' => 1]),
         ]);
     })->name('empresa.index');
 
