@@ -4,7 +4,6 @@ namespace Tests\Feature;
 
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
-use Illuminate\Support\Facades\Storage;
 use Tests\TestCase;
 
 class CompanyOrganigramTest extends TestCase
@@ -16,7 +15,6 @@ class CompanyOrganigramTest extends TestCase
         parent::setUp();
 
         $this->withoutVite();
-        Storage::fake('local');
     }
 
     public function test_authenticated_user_sees_the_pending_organigram_until_the_pdf_is_uploaded(): void
@@ -44,7 +42,7 @@ class CompanyOrganigramTest extends TestCase
     public function test_authenticated_user_can_view_and_download_the_private_organigram_pdf(): void
     {
         $user = User::factory()->create(['role' => User::ROLE_USER]);
-        Storage::disk('local')->put(config('services.company.organigram_pdf_path'), '%PDF-1.7 fake pdf');
+        config(['services.company.organigram_pdf_path' => 'tests/Fixtures/company/Organigrama_HR_Motor.pdf']);
 
         $this->actingAs($user)
             ->get(route('empresa.index'))

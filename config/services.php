@@ -99,7 +99,7 @@ return [
 
     'company' => [
         'my_maps_embed_url' => env('COMPANY_MY_MAPS_EMBED_URL', 'https://www.google.com/maps/d/embed?mid=1BuhTvvVFqOEHfrW81pbp4xteNZi8SNA&ehbc=2E312F'),
-        'organigram_pdf_path' => 'company/Organigrama_HR_Motor.pdf',
+        'organigram_pdf_path' => 'resources/documents/company/Organigrama_HR_Motor.pdf',
     ],
 
 ];
