@@ -30,7 +30,7 @@ class DealershipController extends Controller
         $direction = $direction === 'desc' ? 'desc' : 'asc';
 
         $dealerships = Dealership::query()
-            ->withCount('users')
+            ->withActiveTeamCount()
             ->when($search, function ($query) use ($search) {
                 $query->where(function ($subquery) use ($search) {
                     $subquery->where('name', 'like', "%{$search}%")
@@ -98,12 +98,12 @@ class DealershipController extends Controller
 
     public function show(Dealership $dealership): View
     {
-        $dealership->load([
-            'users' => fn ($query) => $query
-                ->where('is_active', true)
-                ->whereNull('disabled_at')
-                ->orderBy('name'),
-        ]);
+        $dealership->setRelation('users', $dealership->teamUsersQuery()
+            ->where('users.is_active', true)
+            ->whereNull('users.disabled_at')
+            ->with('secondaryDealerships')
+            ->orderBy('users.name')
+            ->get());
 
         $monthlyPerformance = $this->buildMonthlyPerformanceData($dealership);
         $googleReviewsQuery = $dealership->googleBusinessProfileReviews()->withoutSalamanca();
@@ -122,7 +122,7 @@ class DealershipController extends Controller
     public function exportCsv(): StreamedResponse
     {
         $dealerships = Dealership::query()
-            ->withCount('users')
+            ->withActiveTeamCount()
             ->orderBy('name')
             ->get();
 
@@ -213,7 +213,7 @@ class DealershipController extends Controller
 
     public function destroy(Dealership $dealership): RedirectResponse
     {
-        if ($dealership->users()->exists()) {
+        if ($dealership->users()->exists() || $dealership->secondaryUsers()->exists()) {
             return redirect()
                 ->route('dealerships.index')
                 ->with('error', 'No puedes eliminar una delegación con usuarios asignados.');

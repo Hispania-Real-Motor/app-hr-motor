@@ -287,13 +287,23 @@ class EnreachCallAudit extends Model
         $evidenceKeys = [];
 
         foreach ($evidence as $item) {
-            $evidenceKeys[self::displayEvidenceKey($item)] = true;
+            $evidenceKeys[self::displayEvidenceContentKey($item)] = true;
         }
 
         return array_values(array_filter(
             $contextEvidence,
-            static fn (array $item): bool => ! isset($evidenceKeys[self::displayEvidenceKey($item)]),
+            static fn (array $item): bool => ! isset($evidenceKeys[self::displayEvidenceContentKey($item)]),
         ));
+    }
+
+    private static function displayEvidenceContentKey(array $item): string
+    {
+        return 'value:' . hash('sha256', json_encode([
+            self::normalizeEvidencePart($item['text'] ?? null),
+            self::normalizeEvidencePart($item['actor'] ?? null),
+            self::normalizeEvidencePart($item['from'] ?? null),
+            self::normalizeEvidencePart($item['until'] ?? null),
+        ], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES));
     }
 
     private static function displayEvidenceKey(array $item): string

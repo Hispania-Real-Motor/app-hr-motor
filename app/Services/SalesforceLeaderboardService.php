@@ -280,7 +280,10 @@ class SalesforceLeaderboardService
 
         $missingCommercials = User::query()
             ->where('role', User::ROLE_USER)
-            ->whereIn('extra_role', [User::ROLE_COMMERCIAL, User::ROLE_STORE_MANAGER])
+            ->where(function ($roleQuery): void {
+                $roleQuery->whereIn('extra_role', [User::ROLE_COMMERCIAL, User::ROLE_STORE_MANAGER])
+                    ->orWhereHas('functionalRoles', fn ($query) => $query->whereIn('role_key', [User::ROLE_COMMERCIAL, User::ROLE_STORE_MANAGER]));
+            })
             ->where(function ($query) use ($existingUserIds, $existingSalesforceUserIds): void {
                 $query->whereNotIn('id', $existingUserIds)
                     ->where(function ($userQuery) use ($existingSalesforceUserIds): void {

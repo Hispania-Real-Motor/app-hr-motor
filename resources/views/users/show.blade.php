@@ -288,7 +288,7 @@
                 </section>
             @endif
 
-            @if ($isOwnProfile && $user->role === \App\Models\User::ROLE_USER && in_array($user->extra_role, [\App\Models\User::ROLE_COMMERCIAL, \App\Models\User::ROLE_STORE_MANAGER, \App\Models\User::ROLE_AREA_MANAGER, \App\Models\User::ROLE_HR_NEWCARS], true) && filled($user->salesforce_user_id))
+            @if ($isOwnProfile && $user->role === \App\Models\User::ROLE_USER && $user->isRankedCommercial() && filled($user->salesforce_user_id))
                 <section class="mt-8 rounded-3xl border border-brand-primary/15 bg-gradient-to-br from-brand-primary/5 via-white to-white p-6 shadow-sm" data-personal-commissions-card>
                     <div class="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
                         <div>

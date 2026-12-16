@@ -172,12 +172,12 @@ class CompanyChatDefaultGroupSyncService
 
     private function desiredChatRoleGroupId(User $user): Collection
     {
-        if (filled($user->extra_role)) {
-            if (! $this->isManagedExtraRole($user->extra_role)) {
-                return collect();
-            }
+        $functionalRoleGroups = collect($user->functionalRoleKeys())
+            ->filter(fn (string $role): bool => $this->isManagedExtraRole($role))
+            ->map(fn (string $role): int => $this->ensureExtraRoleGroup($role)->id);
 
-            return collect([$this->ensureExtraRoleGroup($user->extra_role)->id]);
+        if ($functionalRoleGroups->isNotEmpty()) {
+            return $functionalRoleGroups;
         }
 
         if ($user->role === User::ROLE_HR_NEWCARS) {

@@ -7,10 +7,12 @@
         $baseRoleLabels = \App\Models\User::baseRoleLabels();
         $extraRoleLabels = \App\Models\User::extraRoleLabels();
         $selectedBaseRole = old('role', $user->role ?: \App\Models\User::ROLE_USER);
-        $selectedExtraRole = old('extra_role', $user->extra_role);
+        $selectedFunctionalRoles = old('extra_roles', $user->functionalRoleKeys());
+        $selectedFunctionalRoles = is_array($selectedFunctionalRoles) ? $selectedFunctionalRoles : array_filter([$user->extra_role]);
+        $selectedSecondaryDealershipIds = collect(old('secondary_dealership_ids', $user->secondaryDealerships()->pluck('dealerships.id')->all()))->map(fn ($id) => (int) $id)->all();
         $showSalesforceFields = $selectedBaseRole === \App\Models\User::ROLE_USER
-            && in_array($selectedExtraRole, [\App\Models\User::ROLE_COMMERCIAL, \App\Models\User::ROLE_STORE_MANAGER], true);
-        $showItScheduleFields = $selectedExtraRole === \App\Models\User::ROLE_INFORMATION_TECHNOLOGY;
+            && array_intersect($selectedFunctionalRoles, [\App\Models\User::ROLE_COMMERCIAL, \App\Models\User::ROLE_STORE_MANAGER]) !== [];
+        $showItScheduleFields = in_array(\App\Models\User::ROLE_INFORMATION_TECHNOLOGY, $selectedFunctionalRoles, true);
         $itScheduleDays = [
             'monday' => 'Lunes',
             'tuesday' => 'Martes',
@@ -137,11 +139,10 @@
                     <div>
                         <label for="extra_role" class="mb-2 block pl-2 text-sm font-medium text-brand-secondary">Rol adicional</label>
                         <div class="relative">
-                            <select id="extra_role" name="extra_role" data-extra-role-select
+                            <select id="extra_role" name="extra_roles[]" data-extra-role-select multiple size="4"
                                 class="w-full appearance-none rounded-2xl border border-gray-300 bg-white px-4 py-3 pr-12 text-sm text-brand-secondary outline-none transition focus:border-brand-primary focus:ring-2 focus:ring-brand-primary/20">
-                                <option value="">Sin rol adicional</option>
                                 @foreach ($availableExtraRoles as $role)
-                                    <option value="{{ $role }}" @selected($selectedExtraRole === $role)>{{ $extraRoleLabels[$role] ?? $role }}</option>
+                                    <option value="{{ $role }}" @selected(in_array($role, $selectedFunctionalRoles, true))>{{ $extraRoleLabels[$role] ?? $role }}</option>
                                 @endforeach
                             </select>
                             <div class="pointer-events-none absolute inset-y-0 right-4 flex items-center text-brand-secondary/70">
@@ -150,6 +151,7 @@
                                 </svg>
                             </div>
                         </div>
+                        <p class="mt-2 text-xs text-brand-secondary/60">Puedes seleccionar hasta dos roles funcionales.</p>
                     </div>
 
                     <div id="dealership-wrapper">
@@ -169,6 +171,17 @@
                             </div>
                         </div>
                         <p class="mt-2 pl-2 text-xs text-brand-secondary/60">La delegación se puede asignar a cualquier usuario.</p>
+                    </div>
+
+                    <div>
+                        <label for="secondary_dealership_ids" class="mb-2 block text-sm font-medium text-brand-secondary">Delegaciones secundarias</label>
+                        <select id="secondary_dealership_ids" name="secondary_dealership_ids[]" multiple size="4"
+                            class="w-full rounded-2xl border border-gray-300 bg-white px-4 py-3 text-sm text-brand-secondary outline-none transition focus:border-brand-primary focus:ring-2 focus:ring-brand-primary/20">
+                            @foreach ($availableDealerships as $dealership)
+                                <option value="{{ $dealership->id }}" @selected(in_array((int) $dealership->id, $selectedSecondaryDealershipIds, true))>{{ $dealership->name }}</option>
+                            @endforeach
+                        </select>
+                        <p class="mt-2 pl-2 text-xs text-brand-secondary/60">La principal debe estar seleccionada. No se puede repetir.</p>
                     </div>
 
                     <div id="salesforce-user-id-wrapper" @class(['rounded-2xl border border-brand-primary/15 bg-brand-primary/5 px-4 py-4', 'hidden' => ! $showSalesforceFields])>
@@ -230,11 +243,12 @@
                 return;
             }
 
+            const selectedRoles = () => Array.from(extraRoleSelect.selectedOptions).map((option) => option.value);
             const toggleSalesforceFields = () => {
                 const needsSalesforce = (roleSelect ? roleSelect.value === '{{ \App\Models\User::ROLE_USER }}' : true) && [
                     '{{ \App\Models\User::ROLE_COMMERCIAL }}',
                     '{{ \App\Models\User::ROLE_STORE_MANAGER }}',
-                ].includes(extraRoleSelect.value);
+                ].some((role) => selectedRoles().includes(role));
 
                 salesforceWrapper.classList.toggle('hidden', !needsSalesforce);
                 salesforceInput.required = needsSalesforce;
@@ -245,7 +259,7 @@
             };
 
             const toggleItScheduleFields = () => {
-                const needsSchedule = extraRoleSelect.value === '{{ \App\Models\User::ROLE_INFORMATION_TECHNOLOGY }}';
+                const needsSchedule = selectedRoles().includes('{{ \App\Models\User::ROLE_INFORMATION_TECHNOLOGY }}');
 
                 itScheduleWrapper?.classList.toggle('hidden', !needsSchedule);
                 itScheduleInputs.forEach((input) => {
@@ -258,6 +272,11 @@
             roleSelect?.addEventListener('change', toggleSalesforceFields);
             extraRoleSelect.addEventListener('change', toggleSalesforceFields);
             extraRoleSelect.addEventListener('change', toggleItScheduleFields);
+            extraRoleSelect.addEventListener('change', () => {
+                if (selectedRoles().length > 2) {
+                    extraRoleSelect.options[extraRoleSelect.selectedIndex].selected = false;
+                }
+            });
         });
     </script>
 @endsection

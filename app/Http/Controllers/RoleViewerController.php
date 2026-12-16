@@ -20,9 +20,17 @@ class RoleViewerController extends Controller
             'role' => ['required', 'string', 'in:' . implode(',', $allowedRoles)],
         ]);
 
-        if ($validated['role'] === $user->role && blank($user->extra_role)) {
+        if ($validated['role'] === $user->role && $user->functionalRoleKeys() === []) {
             session()->forget('role_viewer.active_role');
+            session()->forget('role_viewer.active_roles');
+        } elseif (str_starts_with($validated['role'], 'combo:')) {
+            $parts = explode('|', substr($validated['role'], 6));
+            session([
+                'role_viewer.active_role' => $validated['role'],
+                'role_viewer.active_roles' => array_values(array_filter($parts, 'is_string')),
+            ]);
         } else {
+            session()->forget('role_viewer.active_roles');
             session(['role_viewer.active_role' => $validated['role']]);
         }
 
@@ -39,6 +47,7 @@ class RoleViewerController extends Controller
 
         $previousRole = session('role_viewer.active_role');
         session()->forget('role_viewer.active_role');
+        session()->forget('role_viewer.active_roles');
 
         $resetMessage = $previousRole ? 'Has vuelto a tu rol.' : 'Ya estabas en tu rol.';
 

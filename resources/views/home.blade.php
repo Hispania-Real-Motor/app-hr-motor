@@ -20,12 +20,12 @@
         $authUser = auth()->user();
         $isCallCenterHome = app_user_has_any_role($authUser, [\App\Models\User::ROLE_CALL_CENTER]);
         $canAccessItSupport = $authUser
-            && $authUser->extra_role !== \App\Models\User::ROLE_INFORMATION_TECHNOLOGY
+            && ! $authUser->hasFunctionalRole(\App\Models\User::ROLE_INFORMATION_TECHNOLOGY)
             && (
                 $authUser->role !== \App\Models\User::ROLE_ADMIN
                 || app_role_viewer_active($authUser)
             )
-            && app_visible_role($authUser) !== \App\Models\User::ROLE_INFORMATION_TECHNOLOGY;
+            && ! app_user_has_any_role($authUser, [\App\Models\User::ROLE_INFORMATION_TECHNOLOGY]);
         $movementPillBaseClasses = 'inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-xs font-semibold ring-1';
         $movementPillCompactClasses = 'inline-flex items-center gap-1 rounded-full px-2 py-1 text-xs font-semibold ring-1';
         $movementIconClasses = 'h-3.5 w-3.5 shrink-0';

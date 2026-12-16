@@ -90,12 +90,7 @@ class DealershipResource extends Resource
 
     public static function getEloquentQuery(): Builder
     {
-        return parent::getEloquentQuery()
-            ->withCount([
-                'users as users_count' => fn (Builder $query): Builder => $query
-                    ->where('is_active', true)
-                    ->whereNull('disabled_at'),
-            ]);
+        return parent::getEloquentQuery()->withActiveTeamCount();
     }
 
     public static function changeActiveState(Dealership $dealership, bool $isActive): bool

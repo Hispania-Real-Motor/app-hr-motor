@@ -14,12 +14,7 @@ class CommercialCommissionPolicy
     private function isEligibleCommercial(User $user): bool
     {
         return $user->role === User::ROLE_USER
-            && in_array($user->extra_role, [
-                User::ROLE_COMMERCIAL,
-                User::ROLE_STORE_MANAGER,
-                User::ROLE_AREA_MANAGER,
-                User::ROLE_HR_NEWCARS,
-            ], true)
+            && $user->isRankedCommercial()
             && filled($user->salesforce_user_id);
     }
 }
