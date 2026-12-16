@@ -159,7 +159,7 @@ class AppHrMotorErrorsPageTest extends TestCase
 
     public function test_users_without_salesforce_id_are_grouped_once_and_edit_links_respect_user_permissions(): void
     {
-        $viewer = User::factory()->create(['role' => User::ROLE_MANAGER, 'is_active' => true]);
+        $viewer = User::factory()->create(['role' => User::ROLE_MANAGER, 'extra_role' => null, 'is_active' => true]);
         $this->grant($viewer, 'app-hr-motor-errors.view');
 
         $commercial = User::factory()->create([

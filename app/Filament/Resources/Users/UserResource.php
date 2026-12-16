@@ -155,19 +155,33 @@ class UserResource extends Resource
                     : [User::ROLE_USER => User::baseRoleLabels()[User::ROLE_USER]])
                 ->required()
                 ->searchable(),
-            Select::make('extra_role')
-                ->label('Rol extra')
+            Select::make('extra_roles')
+                ->label('Roles funcionales')
                 ->options(User::extraRoleLabels())
-                ->placeholder('Sin rol extra')
-                ->required(fn (?User $record): bool => $record === null)
+                ->placeholder('Sin roles funcionales')
+                ->multiple()
+                ->maxItems(2)
                 ->searchable()
                 ->live()
-                ->afterStateUpdated(function (Set $set, ?string $state) use ($itScheduleFields): void {
-                    if ($state !== User::ROLE_INFORMATION_TECHNOLOGY) {
+                ->afterStateHydrated(function ($component, ?User $record): void {
+                    $component->state($record?->functionalRoleKeys() ?? []);
+                })
+                ->afterStateUpdated(function (Set $set, ?array $state) use ($itScheduleFields): void {
+                    $set('extra_role', $state[0] ?? null);
+                    if (! in_array(User::ROLE_INFORMATION_TECHNOLOGY, $state ?? [], true)) {
                         foreach ($itScheduleFields as $field) {
                             $set($field, null);
                         }
                     }
+                }),
+            TextInput::make('extra_role')
+                ->extraAttributes(['class' => 'hidden'])
+                ->required(fn (Get $get, ?User $record): bool => $record === null && (array) $get('extra_roles') === [])
+                ->afterStateHydrated(function ($component, ?User $record): void {
+                    $component->state($record?->functionalRoleKeys()[0] ?? null);
+                })
+                ->afterStateUpdated(function (Set $set, mixed $state): void {
+                    $set('extra_roles', filled($state) ? [(string) $state] : []);
                 }),
             TextInput::make('new_password')
                 ->label('Nueva contraseña')
@@ -199,11 +213,11 @@ class UserResource extends Resource
             TextInput::make('salesforce_user_id')
                 ->label('ID Salesforce')
                 ->maxLength(255)
-                ->required(fn (Get $get): bool => in_array($get('extra_role'), [User::ROLE_COMMERCIAL, User::ROLE_STORE_MANAGER, User::ROLE_AREA_MANAGER, User::ROLE_HR_NEWCARS], true))
+                ->required(fn (Get $get): bool => array_intersect((array) $get('extra_roles'), [User::ROLE_COMMERCIAL, User::ROLE_STORE_MANAGER, User::ROLE_AREA_MANAGER, User::ROLE_HR_NEWCARS]) !== [])
                 ->unique(ignoreRecord: true),
             Section::make('Horario IT')
                 ->description('Los sábados y domingos no llevan horario.')
-                ->visible(fn (Get $get): bool => $get('extra_role') === User::ROLE_INFORMATION_TECHNOLOGY)
+                ->visible(fn (Get $get): bool => in_array(User::ROLE_INFORMATION_TECHNOLOGY, (array) $get('extra_roles'), true))
                 ->columnSpanFull()
                 ->schema([
                     Grid::make(2)
@@ -211,14 +225,14 @@ class UserResource extends Resource
                             TimePicker::make('it_monday_start')
                                 ->label('Lunes inicio')
                                 ->seconds(false)
-                                ->required(fn (Get $get): bool => $get('extra_role') === User::ROLE_INFORMATION_TECHNOLOGY)
-                                ->dehydrated(fn (Get $get): bool => $get('extra_role') === User::ROLE_INFORMATION_TECHNOLOGY)
+                                ->required(fn (Get $get): bool => in_array(User::ROLE_INFORMATION_TECHNOLOGY, (array) $get('extra_roles'), true))
+                                ->dehydrated(fn (Get $get): bool => in_array(User::ROLE_INFORMATION_TECHNOLOGY, (array) $get('extra_roles'), true))
                                 ->columnSpan(1),
                             TimePicker::make('it_monday_end')
                                 ->label('Lunes fin')
                                 ->seconds(false)
-                                ->required(fn (Get $get): bool => $get('extra_role') === User::ROLE_INFORMATION_TECHNOLOGY)
-                                ->dehydrated(fn (Get $get): bool => $get('extra_role') === User::ROLE_INFORMATION_TECHNOLOGY)
+                                ->required(fn (Get $get): bool => in_array(User::ROLE_INFORMATION_TECHNOLOGY, (array) $get('extra_roles'), true))
+                                ->dehydrated(fn (Get $get): bool => in_array(User::ROLE_INFORMATION_TECHNOLOGY, (array) $get('extra_roles'), true))
                                 ->columnSpan(1),
                         ])
                         ->columnSpanFull(),
@@ -227,14 +241,14 @@ class UserResource extends Resource
                             TimePicker::make('it_tuesday_start')
                                 ->label('Martes inicio')
                                 ->seconds(false)
-                                ->required(fn (Get $get): bool => $get('extra_role') === User::ROLE_INFORMATION_TECHNOLOGY)
-                                ->dehydrated(fn (Get $get): bool => $get('extra_role') === User::ROLE_INFORMATION_TECHNOLOGY)
+                                ->required(fn (Get $get): bool => in_array(User::ROLE_INFORMATION_TECHNOLOGY, (array) $get('extra_roles'), true))
+                                ->dehydrated(fn (Get $get): bool => in_array(User::ROLE_INFORMATION_TECHNOLOGY, (array) $get('extra_roles'), true))
                                 ->columnSpan(1),
                             TimePicker::make('it_tuesday_end')
                                 ->label('Martes fin')
                                 ->seconds(false)
-                                ->required(fn (Get $get): bool => $get('extra_role') === User::ROLE_INFORMATION_TECHNOLOGY)
-                                ->dehydrated(fn (Get $get): bool => $get('extra_role') === User::ROLE_INFORMATION_TECHNOLOGY)
+                                ->required(fn (Get $get): bool => in_array(User::ROLE_INFORMATION_TECHNOLOGY, (array) $get('extra_roles'), true))
+                                ->dehydrated(fn (Get $get): bool => in_array(User::ROLE_INFORMATION_TECHNOLOGY, (array) $get('extra_roles'), true))
                                 ->columnSpan(1),
                         ])
                         ->columnSpanFull(),
@@ -243,14 +257,14 @@ class UserResource extends Resource
                             TimePicker::make('it_wednesday_start')
                                 ->label('Miércoles inicio')
                                 ->seconds(false)
-                                ->required(fn (Get $get): bool => $get('extra_role') === User::ROLE_INFORMATION_TECHNOLOGY)
-                                ->dehydrated(fn (Get $get): bool => $get('extra_role') === User::ROLE_INFORMATION_TECHNOLOGY)
+                                ->required(fn (Get $get): bool => in_array(User::ROLE_INFORMATION_TECHNOLOGY, (array) $get('extra_roles'), true))
+                                ->dehydrated(fn (Get $get): bool => in_array(User::ROLE_INFORMATION_TECHNOLOGY, (array) $get('extra_roles'), true))
                                 ->columnSpan(1),
                             TimePicker::make('it_wednesday_end')
                                 ->label('Miércoles fin')
                                 ->seconds(false)
-                                ->required(fn (Get $get): bool => $get('extra_role') === User::ROLE_INFORMATION_TECHNOLOGY)
-                                ->dehydrated(fn (Get $get): bool => $get('extra_role') === User::ROLE_INFORMATION_TECHNOLOGY)
+                                ->required(fn (Get $get): bool => in_array(User::ROLE_INFORMATION_TECHNOLOGY, (array) $get('extra_roles'), true))
+                                ->dehydrated(fn (Get $get): bool => in_array(User::ROLE_INFORMATION_TECHNOLOGY, (array) $get('extra_roles'), true))
                                 ->columnSpan(1),
                         ])
                         ->columnSpanFull(),
@@ -259,14 +273,14 @@ class UserResource extends Resource
                             TimePicker::make('it_thursday_start')
                                 ->label('Jueves inicio')
                                 ->seconds(false)
-                                ->required(fn (Get $get): bool => $get('extra_role') === User::ROLE_INFORMATION_TECHNOLOGY)
-                                ->dehydrated(fn (Get $get): bool => $get('extra_role') === User::ROLE_INFORMATION_TECHNOLOGY)
+                                ->required(fn (Get $get): bool => in_array(User::ROLE_INFORMATION_TECHNOLOGY, (array) $get('extra_roles'), true))
+                                ->dehydrated(fn (Get $get): bool => in_array(User::ROLE_INFORMATION_TECHNOLOGY, (array) $get('extra_roles'), true))
                                 ->columnSpan(1),
                             TimePicker::make('it_thursday_end')
                                 ->label('Jueves fin')
                                 ->seconds(false)
-                                ->required(fn (Get $get): bool => $get('extra_role') === User::ROLE_INFORMATION_TECHNOLOGY)
-                                ->dehydrated(fn (Get $get): bool => $get('extra_role') === User::ROLE_INFORMATION_TECHNOLOGY)
+                                ->required(fn (Get $get): bool => in_array(User::ROLE_INFORMATION_TECHNOLOGY, (array) $get('extra_roles'), true))
+                                ->dehydrated(fn (Get $get): bool => in_array(User::ROLE_INFORMATION_TECHNOLOGY, (array) $get('extra_roles'), true))
                                 ->columnSpan(1),
                         ])
                         ->columnSpanFull(),
@@ -275,14 +289,14 @@ class UserResource extends Resource
                             TimePicker::make('it_friday_start')
                                 ->label('Viernes inicio')
                                 ->seconds(false)
-                                ->required(fn (Get $get): bool => $get('extra_role') === User::ROLE_INFORMATION_TECHNOLOGY)
-                                ->dehydrated(fn (Get $get): bool => $get('extra_role') === User::ROLE_INFORMATION_TECHNOLOGY)
+                                ->required(fn (Get $get): bool => in_array(User::ROLE_INFORMATION_TECHNOLOGY, (array) $get('extra_roles'), true))
+                                ->dehydrated(fn (Get $get): bool => in_array(User::ROLE_INFORMATION_TECHNOLOGY, (array) $get('extra_roles'), true))
                                 ->columnSpan(1),
                             TimePicker::make('it_friday_end')
                                 ->label('Viernes fin')
                                 ->seconds(false)
-                                ->required(fn (Get $get): bool => $get('extra_role') === User::ROLE_INFORMATION_TECHNOLOGY)
-                                ->dehydrated(fn (Get $get): bool => $get('extra_role') === User::ROLE_INFORMATION_TECHNOLOGY)
+                                ->required(fn (Get $get): bool => in_array(User::ROLE_INFORMATION_TECHNOLOGY, (array) $get('extra_roles'), true))
+                                ->dehydrated(fn (Get $get): bool => in_array(User::ROLE_INFORMATION_TECHNOLOGY, (array) $get('extra_roles'), true))
                                 ->columnSpan(1),
                         ])
                         ->columnSpanFull(),
@@ -307,6 +321,33 @@ class UserResource extends Resource
                 ->searchable()
                 ->preload()
                 ->placeholder('No aplica'),
+            Select::make('secondary_dealership_ids')
+                ->label('Delegaciones secundarias')
+                ->helperText('Se usarán para incluir a la persona en sus equipos. La delegación principal sigue siendo la de rankings y ventas.')
+                ->options(function (Get $get): array {
+                    $selectedIds = collect((array) $get('secondary_dealership_ids'))
+                        ->filter(fn (mixed $id): bool => is_numeric($id))
+                        ->map(fn (mixed $id): int => (int) $id)
+                        ->all();
+
+                    return Dealership::query()
+                        ->where(function (Builder $query) use ($selectedIds): void {
+                            $query->where('is_active', true);
+                            if ($selectedIds !== []) {
+                                $query->orWhereIn('id', $selectedIds);
+                            }
+                        })
+                        ->orderBy('name')
+                        ->pluck('name', 'id')
+                        ->all();
+                })
+                ->multiple()
+                ->searchable()
+                ->preload()
+                ->afterStateHydrated(function ($component, ?User $record): void {
+                    $component->state($record?->secondaryDealerships()->pluck('dealerships.id')->all() ?? []);
+                })
+                ->rules(['nullable', 'array', 'distinct']),
         ]);
     }
 
@@ -340,7 +381,7 @@ class UserResource extends Resource
                     ->grow(false)
                     ->width('12rem')
                     ->sortable(query: function (Builder $query, string $direction): Builder {
-                        return $query->orderBy('role', $direction)->orderBy('extra_role', $direction);
+                        return $query->orderBy('role', $direction)->orderBy('name', $direction);
                     }),
                 TextColumn::make('resolved_dealership_name')
                     ->label('Delegacion')

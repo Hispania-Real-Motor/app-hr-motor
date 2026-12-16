@@ -1241,7 +1241,7 @@ class CompanyChatController extends Controller
                     'profile_url' => route('users.show', $participant),
                     'avatar_url' => $participant->avatar_url,
                     'resolved_dealership_name' => $participant->resolved_dealership_name,
-                    'extra_role_label' => $participant->extra_role ? (User::extraRoleLabels()[$participant->extra_role] ?? ucfirst((string) $participant->extra_role)) : null,
+                    'extra_role_label' => implode(' · ', $participant->functionalRoleLabels()) ?: null,
                     'chat_role_label' => app_chat_role_label($participant),
                     'is_disabled' => $participant->isDisabled(),
                     'is_favorite' => in_array($participant->id, $favoriteUserIds, true),

@@ -39,7 +39,7 @@
                 'profile_url' => route('users.show', $participant),
                 'avatar_url' => $participant->avatar_url,
                 'resolved_dealership_name' => $participant->resolved_dealership_name,
-                'extra_role_label' => $participant->extra_role ? (\App\Models\User::extraRoleLabels()[$participant->extra_role] ?? ucfirst((string) $participant->extra_role)) : null,
+                'extra_role_label' => implode(' · ', $participant->functionalRoleLabels()) ?: null,
                 'chat_role_label' => $participant->chat_role_label,
                 'is_disabled' => $participant->isDisabled(),
             ];
@@ -55,7 +55,7 @@
                     'profile_url' => route('users.show', $participant),
                     'avatar_url' => $participant->avatar_url,
                     'resolved_dealership_name' => $participant->resolved_dealership_name,
-                    'extra_role_label' => $participant->extra_role ? (\App\Models\User::extraRoleLabels()[$participant->extra_role] ?? ucfirst((string) $participant->extra_role)) : null,
+                    'extra_role_label' => implode(' · ', $participant->functionalRoleLabels()) ?: null,
                 ];
             })->values()->all(),
         ] : null);

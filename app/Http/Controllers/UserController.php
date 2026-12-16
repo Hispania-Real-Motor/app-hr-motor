@@ -26,6 +26,7 @@ use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
+use Illuminate\Validation\ValidationException;
 use Symfony\Component\HttpFoundation\StreamedResponse;
 use Throwable;
 
@@ -54,6 +55,7 @@ class UserController extends Controller
                             ->orWhere('email', 'like', "%{$search}%")
                             ->orWhere('role', 'like', "%{$search}%")
                             ->orWhere('extra_role', 'like', "%{$search}%")
+                            ->orWhereHas('functionalRoles', fn ($roles) => $roles->where('role_key', 'like', "%{$search}%"))
                             ->orWhere('dealership', 'like', "%{$search}%")
                             ->orWhere('salesforce_user_id', 'like', "%{$search}%");
                     }
@@ -165,14 +167,19 @@ class UserController extends Controller
             : [User::ROLE_USER];
         $allowedExtraRoles = array_keys(User::extraRoleLabels());
         $submittedBaseRole = $this->resolveSubmittedBaseRole($request, $authUser);
-        $submittedExtraRole = $this->resolveSubmittedExtraRole($request);
+        $submittedFunctionalRoles = $this->resolveSubmittedFunctionalRoles($request);
+        $submittedExtraRole = $submittedFunctionalRoles[0] ?? null;
         $validated = $request->validate(UserCreationRules::for($submittedBaseRole, $submittedExtraRole, $allowedBaseRoles));
+        $request->validate(['extra_roles.*' => UserCreationRules::functionalRoleItemRules()]);
+        $secondaryDealershipIds = $this->resolveSubmittedSecondaryDealershipIds($request, $validated['dealership_id'] ?? null);
 
         try {
             $user = DB::transaction(fn (): User => app(UserProvisioningService::class)->create([
                 ...$validated,
                 'role' => $submittedBaseRole,
                 'extra_role' => $submittedExtraRole,
+                'extra_roles' => $submittedFunctionalRoles,
+                'secondary_dealership_ids' => $secondaryDealershipIds,
             ]));
             $status = $this->sendInvitationLink($user);
         } catch (Throwable $exception) {
@@ -356,9 +363,10 @@ class UserController extends Controller
             : [User::ROLE_USER];
         $allowedExtraRoles = array_keys(User::extraRoleLabels());
         $submittedBaseRole = $this->resolveSubmittedBaseRole($request, $authUser);
-        $submittedExtraRole = $this->resolveSubmittedExtraRole($request);
-        $isRankedCommercial = $this->isRankedCommercialRole($submittedBaseRole, $submittedExtraRole);
-        $isItUser = $submittedExtraRole === User::ROLE_INFORMATION_TECHNOLOGY;
+        $submittedFunctionalRoles = $this->resolveSubmittedFunctionalRoles($request);
+        $submittedExtraRole = $submittedFunctionalRoles[0] ?? null;
+        $isRankedCommercial = $this->isRankedCommercialRole($submittedBaseRole, $submittedFunctionalRoles);
+        $isItUser = in_array(User::ROLE_INFORMATION_TECHNOLOGY, $submittedFunctionalRoles, true);
 
         $validated = $request->validate([
             'name' => ['required', 'string', 'max:255'],
@@ -367,6 +375,8 @@ class UserController extends Controller
             'job_position' => ['required', 'string', 'max:255'],
             'role' => ['required', 'string', Rule::in($allowedBaseRoles)],
             'extra_role' => ['nullable', 'string', Rule::in($allowedExtraRoles)],
+            'extra_roles' => ['nullable', 'array', 'max:2'],
+            'extra_roles.*' => ['string', Rule::in($allowedExtraRoles)],
             'phone' => $this->agendaPhoneRules(),
             'enreach_extension' => array_merge(
                 $this->agendaExtensionRules(),
@@ -381,8 +391,11 @@ class UserController extends Controller
                 Rule::unique('users', 'salesforce_user_id')->ignore($user->id),
             ],
             'dealership_id' => ['nullable', 'integer', Rule::exists('dealerships', 'id')],
+            'secondary_dealership_ids' => ['nullable', 'array', 'distinct'],
+            'secondary_dealership_ids.*' => ['integer', 'distinct', Rule::exists('dealerships', 'id')],
             'password' => ['nullable', 'string', 'min:8', 'confirmed'],
         ]);
+        $secondaryDealershipIds = $this->resolveSubmittedSecondaryDealershipIds($request, $validated['dealership_id'] ?? null);
 
         $validator = Validator::make($validated, []);
         $validator->validate();
@@ -398,6 +411,7 @@ class UserController extends Controller
             'job_position' => $validated['job_position'],
             'role' => $submittedBaseRole,
             'extra_role' => $submittedExtraRole,
+            'extra_roles' => $submittedFunctionalRoles,
             'phone' => $validated['phone'] ?? null,
             'enreach_extension' => $validated['enreach_extension'] ?? null,
             'it_monday_start' => $isItUser ? $validated['it_monday_start'] : null,
@@ -432,7 +446,7 @@ class UserController extends Controller
         $user->it_thursday_end = $isItUser ? $validated['it_thursday_end'] : null;
         $user->it_friday_start = $isItUser ? $validated['it_friday_start'] : null;
         $user->it_friday_end = $isItUser ? $validated['it_friday_end'] : null;
-        $user->salesforce_user_id = $this->isRankedCommercialRole($user->role, $user->extra_role)
+        $user->salesforce_user_id = $this->isRankedCommercialRole($user->role, $submittedFunctionalRoles)
             ? $validated['salesforce_user_id']
             : null;
         $user->dealership = $dealership?->name;
@@ -447,6 +461,13 @@ class UserController extends Controller
         }
 
         $user->save();
+        $user->functionalRoles()->delete();
+        $user->functionalRoles()->createMany(array_map(
+            static fn (string $role): array => ['role_key' => $role],
+            $submittedFunctionalRoles,
+        ));
+        $user->secondaryDealerships()->sync($secondaryDealershipIds);
+        app(CompanyChatDefaultGroupSyncService::class)->syncUser($user->fresh(), true);
 
         if ($changes !== []) {
             $this->storeActivityLog(
@@ -736,15 +757,17 @@ class UserController extends Controller
         return config('services.salesforce.excluded_leaderboard_user_ids', []);
     }
 
-    protected function isRankedCommercialRole(?string $baseRole, ?string $extraRole): bool
+    protected function isRankedCommercialRole(?string $baseRole, array|string|null $extraRole): bool
     {
+        $roles = is_array($extraRole) ? $extraRole : [$extraRole];
+
         return $baseRole === User::ROLE_USER
-            && in_array($extraRole, [
+            && array_intersect($roles, [
                 User::ROLE_COMMERCIAL,
                 User::ROLE_STORE_MANAGER,
                 User::ROLE_AREA_MANAGER,
                 User::ROLE_HR_NEWCARS,
-            ], true);
+            ]) !== [];
     }
 
     protected function resolveSubmittedBaseRole(Request $request, User $authUser): string
@@ -756,15 +779,51 @@ class UserController extends Controller
         return $baseRole;
     }
 
-    protected function resolveSubmittedExtraRole(Request $request): ?string
+    protected function resolveSubmittedFunctionalRoles(Request $request): array
     {
-        $extraRole = $request->input('extra_role');
+        $roles = $request->input('extra_roles');
 
-        if (blank($extraRole) && $request->boolean('is_store_manager')) {
-            $extraRole = User::ROLE_STORE_MANAGER;
+        if (! is_array($roles)) {
+            $roles = [$request->input('extra_role')];
         }
 
-        return filled($extraRole) ? $extraRole : null;
+        if ($roles === [null] && $request->boolean('is_store_manager')) {
+            $roles = [User::ROLE_STORE_MANAGER];
+        }
+
+        return collect($roles)
+            ->filter(fn (mixed $role): bool => is_string($role) && filled($role))
+            ->unique()
+            ->values()
+            ->take(2)
+            ->all();
+    }
+
+    /** @return array<int, int> */
+    protected function resolveSubmittedSecondaryDealershipIds(Request $request, mixed $principalId): array
+    {
+        $rawIds = collect($request->input('secondary_dealership_ids', []))
+            ->filter(fn (mixed $id): bool => is_numeric($id))
+            ->map(fn (mixed $id): int => (int) $id)
+            ->values();
+        $ids = $rawIds->unique()->values()->all();
+
+        if ($rawIds->count() !== count($ids)) {
+            throw ValidationException::withMessages(['secondary_dealership_ids' => 'No puedes repetir una delegación secundaria.']);
+        }
+
+        $principal = filled($principalId) ? (int) $principalId : null;
+        if ($ids !== [] && $principal === null) {
+            throw ValidationException::withMessages(['dealership_id' => 'Selecciona una delegación principal antes de añadir secundarias.']);
+        }
+        if ($principal !== null && in_array($principal, $ids, true)) {
+            throw ValidationException::withMessages(['secondary_dealership_ids' => 'La delegación principal no puede aparecer también como secundaria.']);
+        }
+        if ($ids !== [] && Dealership::query()->whereIn('id', $ids)->count() !== count($ids)) {
+            throw ValidationException::withMessages(['secondary_dealership_ids' => 'Hay una delegación secundaria que no existe.']);
+        }
+
+        return $ids;
     }
 
     protected function itScheduleRules(bool $required): array

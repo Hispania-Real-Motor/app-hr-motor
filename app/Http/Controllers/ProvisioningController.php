@@ -35,8 +35,14 @@ class ProvisioningController extends Controller
         $this->authorizeModule();
         $user = $request->user();
         $baseRole = app_visible_role($user) === User::ROLE_ADMIN ? $request->input('role') : User::ROLE_USER;
-        $extraRole = filled($request->input('extra_role')) ? $request->input('extra_role') : null;
+        $functionalRoles = collect($request->input('extra_roles', [$request->input('extra_role')]))
+            ->filter(fn (mixed $role): bool => is_string($role) && filled($role))
+            ->unique()->take(2)->values()->all();
+        $extraRole = $functionalRoles[0] ?? null;
         $validated = $request->merge(['role' => $baseRole])->validate(UserCreationRules::for($baseRole, $extraRole));
+        $request->validate(['extra_roles.*' => UserCreationRules::functionalRoleItemRules()]);
+        $validated['extra_roles'] = $functionalRoles;
+        $validated['extra_role'] = $extraRole;
 
         try {
             $provisioningRequest = DB::transaction(function () use ($validated, $user): ProvisioningRequest {

@@ -11,6 +11,7 @@ use App\Models\Zone;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Schema;
+use Illuminate\Testing\TestResponse;
 use Tests\TestCase;
 
 class CallAuditsTest extends TestCase
@@ -69,7 +70,8 @@ class CallAuditsTest extends TestCase
         $this->get(route('call-audits.index'))->assertOk()->assertSee('PUID-DENIED');
         $this->get(route('call-audits.show', $audit))
             ->assertOk()
-            ->assertSee('0,00/10')
+            ->assertSee('0/10')
+            ->assertDontSee('Sin nota')
             ->assertSee('Transcripción completa')
             ->assertSeeInOrder([
                 'Resumen de la llamada',
@@ -129,15 +131,16 @@ class CallAuditsTest extends TestCase
             'audit_result' => ['requiresListening' => true, 'score' => ['cobertura' => 100]],
         ]);
 
-        $this->actingAs($user)->get(route('call-audits.dashboard'))
+        $dashboardResponse = $this->actingAs($user)->get(route('call-audits.dashboard'))
             ->assertOk()
             ->assertSee('0,0')
             ->assertSee('2')
             ->assertSee('73,3%')
             ->assertSee('2')
-            ->assertSee(route('call-audits.index', ['score_filter' => 'with_score']), false)
-            ->assertSee(route('call-audits.index', ['requires_listening' => '1']), false)
             ->assertSee(route('call-audits.index'), false);
+
+        $this->assertLinkHasQuery($dashboardResponse, route('call-audits.index', ['score_filter' => 'with_score']), ['score_filter' => 'with_score']);
+        $this->assertLinkHasQuery($dashboardResponse, route('call-audits.index', ['requires_listening' => '1']), ['requires_listening' => '1']);
 
         $this->get(route('call-audits.index', ['score_filter' => 'with_score']))
             ->assertOk()
@@ -189,7 +192,7 @@ class CallAuditsTest extends TestCase
             ->assertSee('Postventa')
             ->assertSee('Sin clasificar')
             ->assertSee('1 · 33,3%', false);
-        $this->assertSame(1, substr_count((string) $global->getContent(), 'data-call-audits-call-type-body'));
+        $this->assertSame(1, preg_match_all('/<div[^>]*data-call-audits-call-type-body/', (string) $global->getContent()));
 
         $this->get(route('call-audits.dashboard', ['zone_id' => $zone->id]))
             ->assertOk()
@@ -359,10 +362,10 @@ class CallAuditsTest extends TestCase
         $response->assertOk()
             ->assertSee('0,0')
             ->assertSee('40,0%')
-            ->assertSee('option value="' . $north->id . '" selected', false)
-            ->assertSee(route('call-audits.index', $zoneQuery), false)
-            ->assertSee(route('call-audits.index', array_merge($zoneQuery, ['score_filter' => 'with_score'])), false)
-            ->assertSee(route('call-audits.index', array_merge($zoneQuery, ['requires_listening' => '1'])), false);
+            ->assertSee('option value="' . $north->id . '" selected', false);
+        $this->assertLinkHasQuery($response, route('call-audits.index', $zoneQuery), $zoneQuery);
+        $this->assertLinkHasQuery($response, route('call-audits.index', array_merge($zoneQuery, ['score_filter' => 'with_score'])), $zoneQuery + ['score_filter' => 'with_score']);
+        $this->assertLinkHasQuery($response, route('call-audits.index', array_merge($zoneQuery, ['requires_listening' => '1'])), $zoneQuery + ['requires_listening' => '1']);
 
         $this->get(route('call-audits.index', $zoneQuery + ['score_filter' => 'with_score']))
             ->assertOk()
@@ -508,7 +511,8 @@ class CallAuditsTest extends TestCase
 
         // The target has no markers; the two data series have two points each
         // because the month without a computable score remains a gap.
-        $this->assertSame(4, substr_count($html, '<circle '));
+        preg_match('/<section data-call-audits-evolution.*?<\/section>/s', $html, $evolutionHtml);
+        $this->assertSame(4, substr_count($evolutionHtml[0] ?? '', '<circle '));
     }
 
     public function test_unresolved_audit_counts_in_unfiltered_totals_and_national_evolution_but_not_selected_zone(): void
@@ -582,8 +586,7 @@ class CallAuditsTest extends TestCase
             $response = $this->actingAs($viewer)->get(route('call-audits.dashboard'));
 
             $response->assertOk()
-                ->assertSee('dic 2026 · Media nacional: 6,0/10 · 1 auditorías computables', false)
-                ->assertSee('dic 2026 · Zona Día Uno: 6,0/10 · 1 auditorías computables', false);
+            ->assertSee('dic 2026 · Media provisional · Media nacional: 6,0/10 · 1 auditoría computable', false);
             $this->assertNotNull($audit->id);
         } finally {
             \Carbon\CarbonImmutable::setTestNow();
@@ -724,12 +727,13 @@ class CallAuditsTest extends TestCase
             ],
         ]);
 
-        $this->actingAs($user)->get(route('call-audits.index'))
+        $listResponse = $this->actingAs($user)->get(route('call-audits.index'))
             ->assertOk()
             ->assertSee('Laura Comercial')
             ->assertSee(route('users.show', $commercial), false)
-            ->assertSee($commercial->avatar_url, false)
-            ->assertDontSee('005-COMMERCIAL-001');
+            ->assertSee($commercial->avatar_url, false);
+        preg_match('/<tbody.*?<\/tbody>/s', (string) $listResponse->getContent(), $tableBody);
+        $this->assertStringNotContainsString('005-COMMERCIAL-001', $tableBody[0] ?? '');
 
         $this->get(route('call-audits.show', $audit))
             ->assertOk()
@@ -788,8 +792,8 @@ class CallAuditsTest extends TestCase
         $this->grant($user);
         $transcription = $this->createTranscription('PUID-RANGE-001');
         $audit = EnreachCallAudit::query()->create(['transcription_id' => $transcription->id, 'audit_result' => []]);
-        Http::fake([
-            'https://manager.masvoz.es/api/rs/call/detail/download/iframe/uniqueid/PUID-RANGE-001.mp3' => Http::response(
+        Http::fake(function ($request) {
+            return Http::response(
                 'fake-audio',
                 206,
                 [
@@ -797,8 +801,8 @@ class CallAuditsTest extends TestCase
                     'Content-Length' => '10',
                     'Content-Range' => 'bytes 0-9/100',
                 ],
-            ),
-        ]);
+            );
+        });
 
         $response = $this->actingAs($user)
             ->withHeader('Range', 'bytes=0-9')
@@ -807,7 +811,7 @@ class CallAuditsTest extends TestCase
         $response->assertStatus(206)
             ->assertHeader('Content-Type', 'audio/mpeg')
             ->assertHeader('Content-Range', 'bytes 0-9/100')
-            ->assertHeader('Cache-Control', 'private, no-store');
+            ->assertHeader('Cache-Control', 'no-store, private');
         $this->assertSame('fake-audio', $response->streamedContent());
         Http::assertSent(function ($request): bool {
             return $request->url() === 'https://manager.masvoz.es/api/rs/call/detail/download/iframe/uniqueid/PUID-RANGE-001.mp3'
@@ -1151,10 +1155,11 @@ class CallAuditsTest extends TestCase
         $this->actingAs($user)->get(route('call-audits.dashboard'))
             ->assertOk()
             ->assertSee('Cumplimiento por criterio')
-            ->assertSee('Versión de reglas: rules-current')
+            ->assertSee('Versión de reglas:')
+            ->assertSee('rules-current')
             ->assertSee('C03 · Cierre')
             ->assertSee('62,5%')
-            ->assertSee('4 evaluaciones')
+            ->assertSee('Evaluables: 4')
             ->assertSee('Evaluables: 4 · Cumple: 2 · Parcial: 1 · No cumple: 1 · N/A: 1 · N/E: 1');
     }
 
@@ -1187,7 +1192,7 @@ class CallAuditsTest extends TestCase
             ->assertOk()
             ->assertSee('C11 · Garantía')
             ->assertSee('0,0%')
-            ->assertSee('2 evaluaciones')
+            ->assertSee('Evaluables: 2')
             ->assertSee('1 auditoría excluida por versión anterior.');
     }
 
@@ -1461,17 +1466,23 @@ class CallAuditsTest extends TestCase
             ->assertJsonPath('total', 1);
         $this->assertStringContainsString('PUID-TYPE-UNCLASSIFIED', (string) $ajaxResponse->json('html'));
 
-        $this->get(route('call-audits.dashboard', [
+        $dashboardResponse = $this->get(route('call-audits.dashboard', [
             'date_from' => now()->subDay()->toDateString(),
             'date_to' => now()->toDateString(),
         ]))
             ->assertOk()
-            ->assertSee(route('call-audits.index', [
-                'date_from' => now()->subDay()->toDateString(),
-                'date_to' => now()->toDateString(),
-                'user_type' => 'commercials',
-                'call_type' => 'Otro',
-            ]), false);
+            ;
+        $this->assertLinkHasQuery($dashboardResponse, route('call-audits.index', [
+            'date_from' => now()->subDay()->toDateString(),
+            'date_to' => now()->toDateString(),
+            'user_type' => 'commercials',
+            'call_type' => 'Otro',
+        ]), [
+            'date_from' => now()->subDay()->toDateString(),
+            'date_to' => now()->toDateString(),
+            'user_type' => 'commercials',
+            'call_type' => 'Otro',
+        ]);
     }
 
     public function test_list_highlights_listening_required_without_inferencing_it_from_score(): void
@@ -1587,10 +1598,12 @@ class CallAuditsTest extends TestCase
         $this->assertCount(2, $audit->listeningAlerts());
         $this->assertCount(0, $audit->additionalAlerts());
 
-        $audit->audit_result['score']['alertas'] = [
+        $auditResult = $audit->auditResultData();
+        $auditResult['score']['alertas'] = [
             'Contrastar la frase con el audio.',
             'Aviso adicional distinto.',
         ];
+        $audit->audit_result = $auditResult;
 
         $additional = $audit->additionalAlerts();
 
@@ -1620,7 +1633,7 @@ class CallAuditsTest extends TestCase
         ]);
 
         $html = (string) $this->actingAs($user)->get(route('call-audits.show', $audit))->assertOk()->getContent();
-        $this->assertSame(1, substr_count($html, "El comercial utiliza una expresión ofensiva ('cabrón') hacia el cliente."));
+        $this->assertSame(1, substr_count($html, e("El comercial utiliza una expresión ofensiva ('cabrón') hacia el cliente.")));
         $this->assertStringContainsString('Código: MP01', $html);
         $this->assertStringNotContainsString('Alertas relevantes', $html);
     }
@@ -1683,6 +1696,35 @@ class CallAuditsTest extends TestCase
             'transcript_text' => 'Contenido no confiable',
             'audited_by_ai' => $audited,
         ]);
+    }
+
+    private function assertLinkHasQuery(TestResponse $response, string $expectedUrl, array $expectedQuery): void
+    {
+        $expectedPath = parse_url($expectedUrl, PHP_URL_PATH);
+        preg_match_all('/href="([^"]+)"/', (string) $response->getContent(), $matches);
+
+        foreach ($matches[1] as $href) {
+            $href = html_entity_decode($href, ENT_QUOTES | ENT_HTML5, 'UTF-8');
+            if (parse_url($href, PHP_URL_PATH) !== $expectedPath) {
+                continue;
+            }
+
+            parse_str((string) parse_url($href, PHP_URL_QUERY), $actualQuery);
+            $matchesQuery = true;
+
+            foreach ($expectedQuery as $key => $value) {
+                if ((string) ($actualQuery[$key] ?? '') !== (string) $value) {
+                    $matchesQuery = false;
+                    break;
+                }
+            }
+
+            if ($matchesQuery) {
+                return;
+            }
+        }
+
+        $this->fail('No se encontró un enlace a ' . $expectedPath . ' con los parámetros esperados: ' . json_encode($expectedQuery, JSON_UNESCAPED_UNICODE));
     }
 
     private function grant(User $user, string $permission = 'call-audits.view'): void

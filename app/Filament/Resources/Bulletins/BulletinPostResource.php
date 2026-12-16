@@ -372,13 +372,15 @@ class BulletinPostResource extends Resource
     {
         $recipients = User::query()
             ->where('is_active', true)
+            ->whereKeyNot($actor->getKey())
             ->when($post->audience_type === BulletinPost::AUDIENCE_ROLES, function (Builder $query) use ($post): void {
                 $roles = $post->audienceRoles()->pluck('role')->all();
 
                 $query->where(function (Builder $recipientQuery) use ($roles): void {
                     $recipientQuery
                         ->whereIn('role', $roles)
-                        ->orWhereIn('extra_role', $roles);
+                        ->orWhereIn('extra_role', $roles)
+                        ->orWhereHas('functionalRoles', fn (Builder $roleQuery) => $roleQuery->whereIn('role_key', $roles));
                 });
             })
             ->get();

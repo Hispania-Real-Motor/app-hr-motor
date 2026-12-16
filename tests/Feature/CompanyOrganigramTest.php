@@ -20,6 +20,7 @@ class CompanyOrganigramTest extends TestCase
     public function test_authenticated_user_sees_the_pending_organigram_until_the_pdf_is_uploaded(): void
     {
         $user = User::factory()->create(['role' => User::ROLE_USER]);
+        config(['services.company.organigram_pdf_path' => 'tests/Fixtures/company/missing-organigram.pdf']);
 
         $this->actingAs($user)
             ->get(route('empresa.index'))

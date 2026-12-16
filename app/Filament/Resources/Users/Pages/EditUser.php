@@ -12,6 +12,7 @@ use Filament\Actions\Action;
 use Filament\Notifications\Notification;
 use Filament\Resources\Pages\EditRecord;
 use Illuminate\Support\Facades\Password;
+use Illuminate\Validation\ValidationException;
 
 class EditUser extends EditRecord
 {
@@ -20,6 +21,12 @@ class EditUser extends EditRecord
     protected array $pendingActivityLogChanges = [];
 
     protected bool $passwordWasChanged = false;
+
+    /** @var array<int, string> */
+    protected array $pendingFunctionalRoles = [];
+
+    /** @var array<int, int> */
+    protected array $pendingSecondaryDealershipIds = [];
 
     protected function getHeaderActions(): array
     {
@@ -79,6 +86,39 @@ class EditUser extends EditRecord
 
     protected function mutateFormDataBeforeSave(array $data): array
     {
+        $this->pendingFunctionalRoles = collect($data['extra_roles'] ?? [])
+            ->filter(fn (mixed $role): bool => is_string($role) && array_key_exists($role, User::extraRoleLabels()))
+            ->unique()
+            ->take(2)
+            ->values()
+            ->all();
+        $rawSecondaryIds = collect($data['secondary_dealership_ids'] ?? [])
+            ->filter(fn (mixed $id): bool => is_numeric($id))
+            ->map(fn (mixed $id): int => (int) $id)
+            ->values();
+        $this->pendingSecondaryDealershipIds = $rawSecondaryIds->unique()->values()->all();
+
+        if (count($this->pendingSecondaryDealershipIds) !== Dealership::query()
+            ->whereIn('id', $this->pendingSecondaryDealershipIds)
+            ->count()) {
+            throw ValidationException::withMessages(['data.secondary_dealership_ids' => 'Hay una delegación secundaria que no existe.']);
+        }
+
+        if ($rawSecondaryIds->count() !== count($this->pendingSecondaryDealershipIds)) {
+            throw ValidationException::withMessages(['data.secondary_dealership_ids' => 'No puedes repetir una delegación secundaria.']);
+        }
+
+        $principalId = (int) ($data['dealership_id'] ?? 0);
+        if ($principalId > 0 && in_array($principalId, $this->pendingSecondaryDealershipIds, true)) {
+            throw ValidationException::withMessages(['data.secondary_dealership_ids' => 'La delegación principal no puede aparecer también como secundaria.']);
+        }
+        if ($principalId === 0 && $this->pendingSecondaryDealershipIds !== []) {
+            throw ValidationException::withMessages(['data.dealership_id' => 'Selecciona una delegación principal antes de añadir secundarias.']);
+        }
+        unset($data['secondary_dealership_ids']);
+        $data['extra_role'] = $this->pendingFunctionalRoles[0] ?? null;
+        unset($data['extra_roles']);
+
         $newPassword = $this->data['new_password'] ?? null;
 
         unset($data['password'], $data['new_password'], $data['new_password_confirmation']);
@@ -93,7 +133,7 @@ class EditUser extends EditRecord
             $this->passwordWasChanged = false;
         }
 
-        if (($data['extra_role'] ?? null) !== User::ROLE_INFORMATION_TECHNOLOGY) {
+        if (! in_array(User::ROLE_INFORMATION_TECHNOLOGY, $this->pendingFunctionalRoles, true)) {
             foreach ([
                 'it_monday_start',
                 'it_monday_end',
@@ -122,8 +162,36 @@ class EditUser extends EditRecord
         return $data;
     }
 
+    protected function beforeValidate(): void
+    {
+        $rawIds = collect($this->data['secondary_dealership_ids'] ?? [])
+            ->filter(fn (mixed $id): bool => is_numeric($id))
+            ->map(fn (mixed $id): int => (int) $id)
+            ->values();
+        $ids = $rawIds->unique()->values()->all();
+        $principalId = (int) ($this->data['dealership_id'] ?? 0);
+
+        if ($rawIds->count() !== count($ids)) {
+            throw ValidationException::withMessages(['data.secondary_dealership_ids' => 'No puedes repetir una delegación secundaria.']);
+        }
+        if ($principalId === 0 && $ids !== []) {
+            throw ValidationException::withMessages(['data.dealership_id' => 'Selecciona una delegación principal antes de añadir secundarias.']);
+        }
+        if ($principalId > 0 && in_array($principalId, $ids, true)) {
+            throw ValidationException::withMessages(['data.secondary_dealership_ids' => 'La delegación principal no puede aparecer también como secundaria.']);
+        }
+    }
+
     protected function afterSave(): void
     {
+        $this->getRecord()->functionalRoles()->delete();
+        $this->getRecord()->functionalRoles()->createMany(array_map(
+            static fn (string $role): array => ['role_key' => $role],
+            $this->pendingFunctionalRoles,
+        ));
+        $this->getRecord()->secondaryDealerships()->sync($this->pendingSecondaryDealershipIds);
+        app(\App\Services\CompanyChatDefaultGroupSyncService::class)->syncUser($this->getRecord()->fresh(), true);
+
         $changes = $this->pendingActivityLogChanges;
 
         if ($this->passwordWasChanged) {

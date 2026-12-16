@@ -275,6 +275,24 @@ class User extends Authenticatable implements FilamentUser
         return $this->belongsTo(Dealership::class, 'dealership_id');
     }
 
+    public function secondaryDealerships(): BelongsToMany
+    {
+        return $this->belongsToMany(Dealership::class, 'user_secondary_dealerships')
+            ->withTimestamps()
+            ->orderBy('name');
+    }
+
+    /** @return array<int, int> */
+    public function allDealershipIds(): array
+    {
+        return collect([$this->dealership_id, ...$this->secondaryDealerships()->pluck('dealerships.id')->all()])
+            ->filter(fn (mixed $id): bool => is_numeric($id) && (int) $id > 0)
+            ->map(fn (mixed $id): int => (int) $id)
+            ->unique()
+            ->values()
+            ->all();
+    }
+
     public function chatFavoriteContacts(): HasMany
     {
         return $this->hasMany(CompanyChatFavoriteContact::class, 'user_id');
@@ -296,6 +314,44 @@ class User extends Authenticatable implements FilamentUser
     public function adminPermissionGrants(): HasMany
     {
         return $this->hasMany(AdminPermissionGrant::class);
+    }
+
+    public function functionalRoles(): HasMany
+    {
+        return $this->hasMany(UserFunctionalRole::class);
+    }
+
+    /** @return array<int, string> */
+    public function functionalRoleKeys(): array
+    {
+        $roles = $this->relationLoaded('functionalRoles')
+            ? $this->functionalRoles->pluck('role_key')->all()
+            : $this->functionalRoles()->pluck('role_key')->all();
+
+        // Compatibility for pre-migration fixtures and deployments. New writes
+        // keep this column aligned with the first assigned functional role.
+        if ($roles === [] && filled($this->extra_role)) {
+            $roles = [$this->extra_role];
+        }
+
+        return collect($roles)
+            ->filter(fn (mixed $role): bool => is_string($role) && array_key_exists($role, self::extraRoleLabels()))
+            ->unique()
+            ->values()
+            ->all();
+    }
+
+    public function hasFunctionalRole(string $role): bool
+    {
+        return in_array($role, $this->functionalRoleKeys(), true);
+    }
+
+    /** @return array<int, string> */
+    public function functionalRoleLabels(): array
+    {
+        return collect($this->functionalRoleKeys())
+            ->map(fn (string $role): string => self::extraRoleLabels()[$role] ?? ucfirst($role))
+            ->all();
     }
 
     public function policyAcceptances(): HasMany
@@ -344,38 +400,38 @@ class User extends Authenticatable implements FilamentUser
     public function isCommercialLike(): bool
     {
         return $this->role === self::ROLE_USER
-            && in_array($this->extra_role, [
+            && array_intersect($this->functionalRoleKeys(), [
                 self::ROLE_COMMERCIAL,
                 self::ROLE_STORE_MANAGER,
                 self::ROLE_AREA_MANAGER,
                 self::ROLE_HR_NEWCARS,
-            ], true);
+            ]) !== [];
     }
 
     public function isCommercialProfile(): bool
     {
-        return $this->role === self::ROLE_USER && $this->extra_role === self::ROLE_COMMERCIAL;
+        return $this->role === self::ROLE_USER && $this->hasFunctionalRole(self::ROLE_COMMERCIAL);
     }
 
     public function isRankedCommercial(): bool
     {
         return $this->role === self::ROLE_USER
-            && in_array($this->extra_role, [
+            && array_intersect($this->functionalRoleKeys(), [
                 self::ROLE_COMMERCIAL,
                 self::ROLE_STORE_MANAGER,
                 self::ROLE_AREA_MANAGER,
                 self::ROLE_HR_NEWCARS,
-            ], true);
+            ]) !== [];
     }
 
     public function isStoreManager(): bool
     {
-        return $this->extra_role === self::ROLE_STORE_MANAGER;
+        return $this->hasFunctionalRole(self::ROLE_STORE_MANAGER);
     }
 
     public function isInformationTechnology(): bool
     {
-        return $this->extra_role === self::ROLE_INFORMATION_TECHNOLOGY;
+        return $this->hasFunctionalRole(self::ROLE_INFORMATION_TECHNOLOGY);
     }
 
     public function getIsInformationTechnologyAttribute(): bool
@@ -386,23 +442,25 @@ class User extends Authenticatable implements FilamentUser
     public function getRoleLabelAttribute(): string
     {
         $baseLabel = self::roleLabels()[$this->role] ?? 'Usuario';
-        $extraLabel = $this->extra_role ? (self::extraRoleLabels()[$this->extra_role] ?? ucfirst($this->extra_role)) : null;
+        $extraLabels = $this->functionalRoleLabels();
 
-        if (! $extraLabel) {
+        if ($extraLabels === []) {
             return $baseLabel;
         }
 
         if ($this->role === self::ROLE_USER) {
-            return $extraLabel;
+            return implode(' · ', $extraLabels);
         }
 
-        return $baseLabel . ' · ' . $extraLabel;
+        return $baseLabel . ' · ' . implode(' · ', $extraLabels);
     }
 
     public function getChatRoleLabelAttribute(): string
     {
-        if (filled($this->extra_role)) {
-            return self::extraRoleLabels()[$this->extra_role] ?? ucfirst((string) $this->extra_role);
+        $extraLabels = $this->functionalRoleLabels();
+
+        if ($extraLabels !== []) {
+            return implode(' · ', $extraLabels);
         }
 
         return self::roleLabels()[$this->role] ?? 'Usuario';

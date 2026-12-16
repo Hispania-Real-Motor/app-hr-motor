@@ -25,11 +25,31 @@ final class UserCreationRules
             'job_position' => ['required', 'string', 'max:255'],
             'role' => ['required', 'string', Rule::in($allowedBaseRoles ?? array_keys(User::baseRoleLabels()))],
             'extra_role' => ['nullable', 'string', Rule::in(array_keys(User::extraRoleLabels()))],
+            'extra_roles' => self::functionalRoleRules(),
             'phone' => ['nullable', 'string', 'max:32'],
             'enreach_extension' => ['nullable', 'string', 'max:20', new UserEnreachExtensionRule(action: 'crear')],
             'dealership_id' => ['nullable', 'integer', Rule::exists('dealerships', 'id')],
+            'secondary_dealership_ids' => ['nullable', 'array'],
+            'secondary_dealership_ids.*' => ['integer', 'distinct', Rule::exists('dealerships', 'id')],
             'salesforce_user_id' => [Rule::requiredIf($ranked), 'nullable', 'string', 'max:255', 'unique:users,salesforce_user_id'],
             ...self::scheduleRules($it),
+        ];
+    }
+
+    public static function functionalRoleRules(): array
+    {
+        return [
+            'nullable',
+            'array',
+            'max:2',
+        ];
+    }
+
+    public static function functionalRoleItemRules(): array
+    {
+        return [
+            'string',
+            Rule::in(array_keys(User::extraRoleLabels())),
         ];
     }
 

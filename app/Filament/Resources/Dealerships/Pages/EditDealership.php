@@ -42,12 +42,12 @@ class EditDealership extends EditRecord
                 ->action(fn (): bool => DealershipResource::changeActiveState($this->getRecord(), true)),
             DeleteAction::make()
                 ->label('Borrar')
-                ->disabled(fn (): bool => $this->getRecord()->users()->exists())
-                ->tooltip(fn (): ?string => $this->getRecord()->users()->exists()
+                ->disabled(fn (): bool => $this->getRecord()->users()->exists() || $this->getRecord()->secondaryUsers()->exists())
+                ->tooltip(fn (): ?string => $this->getRecord()->users()->exists() || $this->getRecord()->secondaryUsers()->exists()
                     ? 'No puedes eliminar una delegación con usuarios asignados.'
                     : 'Eliminar delegación')
                 ->using(function (Dealership $record): bool {
-                    if ($record->users()->exists()) {
+                    if ($record->users()->exists() || $record->secondaryUsers()->exists()) {
                         return false;
                     }
 
