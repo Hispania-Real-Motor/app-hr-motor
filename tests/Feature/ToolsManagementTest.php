@@ -67,7 +67,7 @@ class ToolsManagementTest extends TestCase
         $this->assertStringContainsString('Informática', $navbar);
         $this->assertStringNotContainsString(route('tickets.index'), $navbar);
         $this->assertStringContainsString(route('tools.altas-bajas'), $navbar);
-        $this->get(route('tools.altas-bajas'))->assertOk()->assertSee('Últimas solicitudes');
+        $this->get(route('tools.altas-bajas'))->assertOk()->assertSee('Página en construcción');
     }
 
     public function test_user_with_both_permissions_sees_both_informatica_options(): void

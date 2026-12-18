@@ -265,7 +265,12 @@ class TicketsController extends Controller
                 Rule::exists('users', 'id')->where(function ($query) {
                     $query->where('is_active', true)
                         ->whereNull('disabled_at')
-                        ->where('extra_role', User::ROLE_INFORMATION_TECHNOLOGY);
+                        ->where(function ($roleQuery) {
+                            $roleQuery->where('extra_role', User::ROLE_INFORMATION_TECHNOLOGY)
+                                ->orWhereIn('id', DB::table('user_functional_roles')
+                                    ->select('user_id')
+                                    ->where('role_key', User::ROLE_INFORMATION_TECHNOLOGY));
+                        });
                 }),
             ],
         ]);
@@ -740,7 +745,12 @@ class TicketsController extends Controller
                 Rule::exists('users', 'id')->where(function ($query) {
                     $query->where('is_active', true)
                         ->whereNull('disabled_at')
-                        ->where('extra_role', User::ROLE_INFORMATION_TECHNOLOGY);
+                        ->where(function ($roleQuery) {
+                            $roleQuery->where('extra_role', User::ROLE_INFORMATION_TECHNOLOGY)
+                                ->orWhereIn('id', DB::table('user_functional_roles')
+                                    ->select('user_id')
+                                    ->where('role_key', User::ROLE_INFORMATION_TECHNOLOGY));
+                        });
                 }),
             ],
         ]);
@@ -1090,7 +1100,10 @@ class TicketsController extends Controller
             ->select(['id', 'name', 'email'])
             ->where('is_active', true)
             ->whereNull('disabled_at')
-            ->where('extra_role', User::ROLE_INFORMATION_TECHNOLOGY)
+            ->where(function ($roleQuery) {
+                $roleQuery->where('extra_role', User::ROLE_INFORMATION_TECHNOLOGY)
+                    ->orWhereHas('functionalRoles', fn ($query) => $query->where('role_key', User::ROLE_INFORMATION_TECHNOLOGY));
+            })
             ->orderBy('name')
             ->get()
             ->map(fn (User $user): array => [

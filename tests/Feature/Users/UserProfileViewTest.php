@@ -85,6 +85,32 @@ class UserProfileViewTest extends TestCase
             ->assertDontSee('Delegación');
     }
 
+    public function test_user_profile_lists_the_primary_and_secondary_dealerships_once(): void
+    {
+        $admin = User::factory()->create(['role' => User::ROLE_ADMIN]);
+        $principal = Dealership::factory()->create(['name' => 'Delegación Principal']);
+        $secondaryOne = Dealership::factory()->create(['name' => 'Delegación Secundaria Uno']);
+        $secondaryTwo = Dealership::factory()->create(['name' => 'Delegación Secundaria Dos']);
+        $user = User::factory()->create([
+            'name' => 'Perfil Multidelegación',
+            'dealership_id' => $principal->id,
+            'dealership' => $principal->name,
+        ]);
+        $user->secondaryDealerships()->sync([$principal->id, $secondaryOne->id, $secondaryTwo->id]);
+
+        $response = $this->actingAs($admin)->get(route('users.show', $user));
+
+        $response
+            ->assertOk()
+            ->assertSee('Delegaciones')
+            ->assertSee('Principal')
+            ->assertSeeInOrder([$principal->name, 'Principal'])
+            ->assertSee($secondaryOne->name)
+            ->assertSee($secondaryTwo->name);
+
+        $this->assertSame(1, substr_count($response->getContent(), $principal->name));
+    }
+
     public function test_it_user_profile_does_not_show_the_schedule_block(): void
     {
         $admin = User::factory()->create([

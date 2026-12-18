@@ -8,6 +8,7 @@ use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 use Illuminate\Support\Facades\File;
 use Illuminate\Support\Str;
 use Livewire\Features\SupportFileUploads\TemporaryUploadedFile;
@@ -46,6 +47,45 @@ class Dealership extends Model
     public function users(): HasMany
     {
         return $this->hasMany(User::class);
+    }
+
+    public function secondaryUsers(): BelongsToMany
+    {
+        return $this->belongsToMany(User::class, 'user_secondary_dealerships')
+            ->withTimestamps();
+    }
+
+    public function teamUsersQuery(): Builder
+    {
+        return User::query()
+            ->where(function (Builder $query): void {
+                $query->where('users.dealership_id', $this->getKey())
+                    ->orWhereExists(function ($secondary): void {
+                        $secondary->selectRaw('1')
+                            ->from('user_secondary_dealerships')
+                            ->whereColumn('user_secondary_dealerships.user_id', 'users.id')
+                            ->where('user_secondary_dealerships.dealership_id', $this->getKey());
+                    });
+            });
+    }
+
+    public function scopeWithActiveTeamCount(Builder $query): Builder
+    {
+        return $query->addSelect([
+            'users_count' => User::query()
+                ->where('users.is_active', true)
+                ->whereNull('users.disabled_at')
+                ->where(function (Builder $users): void {
+                    $users->whereColumn('users.dealership_id', 'dealerships.id')
+                        ->orWhereExists(function ($secondary): void {
+                            $secondary->selectRaw('1')
+                                ->from('user_secondary_dealerships')
+                                ->whereColumn('user_secondary_dealerships.user_id', 'users.id')
+                                ->whereColumn('user_secondary_dealerships.dealership_id', 'dealerships.id');
+                        });
+                })
+                ->selectRaw('count(*)'),
+        ]);
     }
 
     public function zone(): BelongsTo

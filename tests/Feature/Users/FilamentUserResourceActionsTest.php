@@ -3,6 +3,7 @@
 namespace Tests\Feature\Users;
 
 use App\Models\User;
+use App\Models\Dealership;
 use App\Models\AdminPermissionGrant;
 use App\Services\UserDeactivationService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -11,6 +12,7 @@ use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Facades\Password;
 use App\Filament\Resources\Users\Pages\CreateUser;
 use App\Filament\Resources\Users\Pages\EditUser;
+use App\Filament\Resources\Users\UserResource;
 use Tests\TestCase;
 
 class FilamentUserResourceActionsTest extends TestCase
@@ -22,6 +24,36 @@ class FilamentUserResourceActionsTest extends TestCase
         parent::setUp();
 
         $this->withoutVite();
+    }
+
+    public function test_create_and_edit_forms_only_render_base_and_functional_role_controls(): void
+    {
+        $admin = User::factory()->create([
+            'role' => User::ROLE_ADMIN,
+            'extra_role' => null,
+            'is_active' => true,
+        ]);
+        $user = User::factory()->create([
+            'role' => User::ROLE_USER,
+            'extra_role' => User::ROLE_MARKETING,
+            'is_active' => true,
+        ]);
+
+        $this->actingAs($admin)
+            ->get(UserResource::getUrl('create'))
+            ->assertOk()
+            ->assertSee('Rol base')
+            ->assertSee('Roles funcionales')
+            ->assertDontSee('Extra role')
+            ->assertDontSee('Rol adicional');
+
+        $this->actingAs($admin)
+            ->get(UserResource::getUrl('edit', ['record' => $user]))
+            ->assertOk()
+            ->assertSee('Rol base')
+            ->assertSee('Roles funcionales')
+            ->assertDontSee('Extra role')
+            ->assertDontSee('Rol adicional');
     }
 
     public function test_admin_sees_delete_and_deactivate_actions_in_filament_users_table(): void
@@ -224,7 +256,7 @@ class FilamentUserResourceActionsTest extends TestCase
             ->assertSee('Activo');
     }
 
-    public function test_create_user_requires_an_extra_role(): void
+    public function test_create_user_allows_zero_functional_roles(): void
     {
         $admin = User::factory()->create([
             'role' => User::ROLE_ADMIN,
@@ -240,10 +272,11 @@ class FilamentUserResourceActionsTest extends TestCase
             ->set('data.job_position', 'Comercial')
             ->set('data.role', User::ROLE_USER)
             ->call('create')
-            ->assertHasFormErrors(['extra_role']);
+            ->assertHasNoFormErrors();
 
-        $this->assertDatabaseMissing('users', [
+        $this->assertDatabaseHas('users', [
             'email' => 'nuevo@example.com',
+            'extra_role' => null,
         ]);
     }
 
@@ -262,9 +295,100 @@ class FilamentUserResourceActionsTest extends TestCase
             ->set('data.company_entry_date', '2024-01-02')
             ->set('data.job_position', 'Comercial')
             ->set('data.role', User::ROLE_USER)
-            ->set('data.extra_role', User::ROLE_COMMERCIAL)
+            ->set('data.extra_roles', [User::ROLE_COMMERCIAL])
             ->call('create')
             ->assertHasFormErrors(['salesforce_user_id']);
+    }
+
+    public function test_filament_create_requires_salesforce_id_for_call_center_alone_or_second_role(): void
+    {
+        $admin = User::factory()->create([
+            'role' => User::ROLE_ADMIN,
+            'extra_role' => null,
+            'is_active' => true,
+        ]);
+
+        Livewire::actingAs($admin);
+
+        foreach ([
+            ['email' => 'call-center-alone@example.com', 'roles' => [User::ROLE_CALL_CENTER]],
+            ['email' => 'call-center-second@example.com', 'roles' => [User::ROLE_MARKETING, User::ROLE_CALL_CENTER]],
+        ] as $case) {
+            Livewire::test(CreateUser::class)
+                ->set('data.name', 'Call Center')
+                ->set('data.email', $case['email'])
+                ->set('data.company_entry_date', '2024-01-02')
+                ->set('data.job_position', 'Call Center')
+                ->set('data.role', User::ROLE_USER)
+                ->set('data.extra_roles', $case['roles'])
+                ->call('create')
+                ->assertHasFormErrors(['salesforce_user_id']);
+        }
+
+        Livewire::test(CreateUser::class)
+            ->set('data.name', 'Call Center con ID')
+            ->set('data.email', 'call-center-with-id@example.com')
+            ->set('data.company_entry_date', '2024-01-02')
+            ->set('data.job_position', 'Call Center')
+            ->set('data.role', User::ROLE_USER)
+            ->set('data.extra_roles', [User::ROLE_MARKETING, User::ROLE_CALL_CENTER])
+            ->set('data.salesforce_user_id', 'SF-CALL-CENTER-001')
+            ->call('create')
+            ->assertHasNoFormErrors();
+
+        $this->assertDatabaseHas('users', [
+            'email' => 'call-center-with-id@example.com',
+            'salesforce_user_id' => 'SF-CALL-CENTER-001',
+        ]);
+    }
+
+    public function test_filament_edit_blocks_call_center_without_id_and_preserves_id_when_roles_change(): void
+    {
+        $admin = User::factory()->create([
+            'role' => User::ROLE_ADMIN,
+            'extra_role' => null,
+            'is_active' => true,
+        ]);
+        $user = User::factory()->create([
+            'role' => User::ROLE_USER,
+            'extra_role' => User::ROLE_MARKETING,
+            'salesforce_user_id' => 'SF-CALL-CENTER-EDIT-001',
+            'is_active' => true,
+        ]);
+        $user->functionalRoles()->create(['role_key' => User::ROLE_MARKETING]);
+
+        Livewire::actingAs($admin);
+
+        Livewire::test(EditUser::class, ['record' => $user->id])
+            ->set('data.extra_roles', [User::ROLE_CALL_CENTER])
+            ->set('data.salesforce_user_id', null)
+            ->call('save', false, false)
+            ->assertHasFormErrors(['salesforce_user_id']);
+
+        Livewire::test(EditUser::class, ['record' => $user->id])
+            ->set('data.extra_roles', [User::ROLE_MARKETING, User::ROLE_CALL_CENTER])
+            ->set('data.salesforce_user_id', 'SF-CALL-CENTER-EDIT-001')
+            ->set('data.job_position', 'Call Center senior')
+            ->call('save', false, false)
+            ->assertHasNoFormErrors();
+
+        $this->assertDatabaseHas('users', [
+            'id' => $user->id,
+            'salesforce_user_id' => 'SF-CALL-CENTER-EDIT-001',
+            'job_position' => 'Call Center senior',
+        ]);
+
+        Livewire::test(EditUser::class, ['record' => $user->id])
+            ->set('data.extra_roles', [User::ROLE_MARKETING])
+            ->set('data.job_position', 'Marketing senior')
+            ->call('save', false, false)
+            ->assertHasNoFormErrors();
+
+        $this->assertDatabaseHas('users', [
+            'id' => $user->id,
+            'salesforce_user_id' => 'SF-CALL-CENTER-EDIT-001',
+            'job_position' => 'Marketing senior',
+        ]);
     }
 
     public function test_filament_create_saves_an_optional_salesforce_id_for_other_extra_roles(): void
@@ -283,7 +407,7 @@ class FilamentUserResourceActionsTest extends TestCase
             ->set('data.company_entry_date', '2024-01-02')
             ->set('data.job_position', 'Marketing')
             ->set('data.role', User::ROLE_USER)
-            ->set('data.extra_role', User::ROLE_MARKETING)
+            ->set('data.extra_roles', [User::ROLE_MARKETING])
             ->set('data.salesforce_user_id', 'SF-FILAMENT-MARKETING-001')
             ->call('create')
             ->assertHasNoFormErrors();
@@ -310,7 +434,7 @@ class FilamentUserResourceActionsTest extends TestCase
         Livewire::actingAs($admin);
 
         Livewire::test(EditUser::class, ['record' => $user->getKey()])
-            ->set('data.extra_role', User::ROLE_ADMINISTRATION)
+            ->set('data.extra_roles', [User::ROLE_ADMINISTRATION])
             ->call('save', false, false)
             ->assertHasNoFormErrors();
 
@@ -352,5 +476,134 @@ class FilamentUserResourceActionsTest extends TestCase
             ->assertHasFormErrors(['enreach_extension'])
             ->assertSee('Usuario conflictivo')
             ->assertSee('Activo');
+    }
+
+    public function test_editing_only_delegation_keeps_record_email_and_initializes_form_with_record_email(): void
+    {
+        $admin = User::factory()->create([
+            'role' => User::ROLE_ADMIN,
+            'is_active' => true,
+        ]);
+        $oldDealership = Dealership::factory()->create();
+        $newDealership = Dealership::factory()->create();
+        $user = User::factory()->create([
+            'email' => 'usuario-7@example.com',
+            'role' => User::ROLE_USER,
+            'extra_role' => null,
+            'dealership_id' => $oldDealership->id,
+            'dealership' => $oldDealership->name,
+            'is_active' => true,
+        ]);
+
+        Livewire::actingAs($admin);
+
+        Livewire::test(EditUser::class, ['record' => $user->getKey()])
+            ->assertSet('data.email', 'usuario-7@example.com')
+            ->set('data.dealership_id', $newDealership->id)
+            ->call('save', false, false)
+            ->assertHasNoFormErrors();
+
+        $this->assertDatabaseHas('users', [
+            'id' => $user->id,
+            'email' => 'usuario-7@example.com',
+            'dealership_id' => $newDealership->id,
+            'dealership' => $newDealership->name,
+        ]);
+    }
+
+    public function test_filament_email_is_unique_on_create_and_edit_with_exact_error_message(): void
+    {
+        $admin = User::factory()->create([
+            'role' => User::ROLE_ADMIN,
+            'is_active' => true,
+        ]);
+        $existing = User::factory()->create([
+            'email' => 'ya-existe@example.com',
+            'role' => User::ROLE_USER,
+            'is_active' => true,
+        ]);
+        $user = User::factory()->create([
+            'email' => 'usuario-editado@example.com',
+            'role' => User::ROLE_USER,
+            'extra_role' => null,
+            'is_active' => true,
+        ]);
+
+        Livewire::actingAs($admin);
+
+        Livewire::test(CreateUser::class)
+            ->set('data.name', 'Nuevo usuario')
+            ->set('data.email', $existing->email)
+            ->set('data.company_entry_date', '2024-01-02')
+            ->set('data.job_position', 'Comercial')
+            ->set('data.role', User::ROLE_USER)
+            ->call('create')
+            ->assertHasFormErrors(['email'])
+            ->assertSee('Este correo ya está en uso');
+
+        Livewire::test(EditUser::class, ['record' => $user->getKey()])
+            ->set('data.email', $user->email)
+            ->call('save', false, false)
+            ->assertHasNoFormErrors();
+
+        Livewire::test(EditUser::class, ['record' => $user->getKey()])
+            ->set('data.email', 'correo-disponible@example.com')
+            ->call('save', false, false)
+            ->assertHasNoFormErrors();
+
+        $this->assertDatabaseHas('users', [
+            'id' => $user->id,
+            'email' => 'correo-disponible@example.com',
+        ]);
+
+        Livewire::test(EditUser::class, ['record' => $user->getKey()])
+            ->set('data.email', $existing->email)
+            ->call('save', false, false)
+            ->assertHasFormErrors(['email'])
+            ->assertSee('Este correo ya está en uso');
+
+        $this->assertDatabaseHas('users', [
+            'id' => $user->id,
+            'email' => 'correo-disponible@example.com',
+        ]);
+    }
+
+    public function test_duplicate_email_does_not_apply_delegation_or_role_changes(): void
+    {
+        $admin = User::factory()->create([
+            'role' => User::ROLE_ADMIN,
+            'is_active' => true,
+        ]);
+        $existing = User::factory()->create(['email' => 'ocupado@example.com']);
+        $oldDealership = Dealership::factory()->create();
+        $newDealership = Dealership::factory()->create();
+        $user = User::factory()->create([
+            'email' => 'sin-cambios@example.com',
+            'role' => User::ROLE_USER,
+            'extra_role' => User::ROLE_MARKETING,
+            'salesforce_user_id' => 'SF-SIN-CAMBIOS-001',
+            'dealership_id' => $oldDealership->id,
+            'dealership' => $oldDealership->name,
+            'is_active' => true,
+        ]);
+        $user->functionalRoles()->create(['role_key' => User::ROLE_MARKETING]);
+
+        Livewire::actingAs($admin);
+
+        Livewire::test(EditUser::class, ['record' => $user->getKey()])
+            ->set('data.email', $existing->email)
+            ->set('data.dealership_id', $newDealership->id)
+            ->set('data.extra_roles', [User::ROLE_CALL_CENTER])
+            ->set('data.salesforce_user_id', 'SF-SIN-CAMBIOS-001')
+            ->call('save', false, false)
+            ->assertHasFormErrors(['email']);
+
+        $this->assertDatabaseHas('users', [
+            'id' => $user->id,
+            'email' => 'sin-cambios@example.com',
+            'dealership_id' => $oldDealership->id,
+            'extra_role' => User::ROLE_MARKETING,
+        ]);
+        $this->assertSame([User::ROLE_MARKETING], $user->fresh()->functionalRoleKeys());
     }
 }

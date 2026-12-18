@@ -363,7 +363,7 @@ class CallAuditController extends Controller
         ]);
     }
 
-    public function recording(Request $request, int $audit): HttpResponse|StreamedResponse
+    public function recording(Request $request, int $audit): HttpResponse|JsonResponse|StreamedResponse
     {
         $this->authorize($request);
 
@@ -507,7 +507,7 @@ class CallAuditController extends Controller
         }, $upstream->status(), $responseHeaders);
     }
 
-    private function recordingError(Request $request, string $message, int $status, array $headers = []): HttpResponse
+    private function recordingError(Request $request, string $message, int $status, array $headers = []): HttpResponse|JsonResponse
     {
         $responseHeaders = array_merge([
             'Cache-Control' => 'private, no-store',
@@ -555,10 +555,25 @@ class CallAuditController extends Controller
             $salesforceIds = $this->salesforceIdsForUserType($userType);
             $employeeExpression = $this->employeeIdExpression($query->getConnection()->getDriverName());
 
-            if ($salesforceIds->isEmpty()) {
-                $query->whereRaw('1 = 0');
+            if ($userType === self::USER_TYPE_CALL_CENTER) {
+                if ($salesforceIds->isEmpty()) {
+                    $query->whereRaw('1 = 0');
+                } else {
+                    $query->whereIn(DB::raw($employeeExpression), $salesforceIds->all());
+                }
             } else {
-                $query->whereIn(DB::raw($employeeExpression), $salesforceIds->all());
+                // The commercial view also includes calls whose Salesforce
+                // employee cannot be resolved (historical/unattributed data).
+                // Only calls explicitly attributed to Call Center are excluded.
+                $callCenterIds = $this->salesforceIdsForUserType(self::USER_TYPE_CALL_CENTER);
+
+                if ($callCenterIds->isNotEmpty()) {
+                    $query->where(function ($scope) use ($employeeExpression, $callCenterIds): void {
+                        $scope
+                            ->whereNull(DB::raw($employeeExpression))
+                            ->orWhereNotIn(DB::raw($employeeExpression), $callCenterIds->all());
+                    });
+                }
             }
         }
 
@@ -579,7 +594,10 @@ class CallAuditController extends Controller
 
         return User::query()
             ->where('role', User::ROLE_USER)
-            ->whereIn('extra_role', $extraRoles)
+            ->where(function ($roleQuery) use ($extraRoles): void {
+                $roleQuery->whereIn('extra_role', $extraRoles)
+                    ->orWhereHas('functionalRoles', fn ($query) => $query->whereIn('role_key', $extraRoles));
+            })
             ->whereNotNull('salesforce_user_id')
             ->where('salesforce_user_id', '<>', '')
             ->pluck('salesforce_user_id')
@@ -762,7 +780,9 @@ class CallAuditController extends Controller
         $from = CarbonImmutable::createFromFormat('!Y-m-d', $monthFrom, $displayTimezone)
             ->startOfDay()
             ->setTimezone($storageTimezone);
-        $until = $now->setTimezone($storageTimezone);
+        // Include all recordings created today; the dashboard date filters
+        // are day-based and must not drop an audit created a moment later.
+        $until = $now->endOfDay()->setTimezone($storageTimezone);
         $dateBounds = [$from->format('Y-m-d H:i:s'), $until->format('Y-m-d H:i:s')];
         $monthKeys = array_fill_keys(array_column($months, 'key'), true);
 

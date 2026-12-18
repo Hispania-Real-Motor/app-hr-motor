@@ -20,12 +20,12 @@
         $authUser = auth()->user();
         $isCallCenterHome = app_user_has_any_role($authUser, [\App\Models\User::ROLE_CALL_CENTER]);
         $canAccessItSupport = $authUser
-            && $authUser->extra_role !== \App\Models\User::ROLE_INFORMATION_TECHNOLOGY
+            && ! $authUser->hasFunctionalRole(\App\Models\User::ROLE_INFORMATION_TECHNOLOGY)
             && (
                 $authUser->role !== \App\Models\User::ROLE_ADMIN
                 || app_role_viewer_active($authUser)
             )
-            && app_visible_role($authUser) !== \App\Models\User::ROLE_INFORMATION_TECHNOLOGY;
+            && ! app_user_has_any_role($authUser, [\App\Models\User::ROLE_INFORMATION_TECHNOLOGY]);
         $movementPillBaseClasses = 'inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-xs font-semibold ring-1';
         $movementPillCompactClasses = 'inline-flex items-center gap-1 rounded-full px-2 py-1 text-xs font-semibold ring-1';
         $movementIconClasses = 'h-3.5 w-3.5 shrink-0';
@@ -147,37 +147,6 @@
                         </section>
                     @endif
 
-                    @if ($isCallCenterHome && $callCenterResourcesSection)
-                        <section class="rounded-3xl border border-brand-secondary/10 bg-white p-6 shadow-sm">
-                            <div class="mb-5 flex flex-col items-center gap-2 sm:relative sm:block">
-                                <h2 class="text-center text-2xl font-bold tracking-tight text-brand-secondary">
-                                    {{ $callCenterResourcesSection['title'] }}
-                                </h2>
-                            </div>
-
-                            <div class="grid justify-center grid-cols-[repeat(auto-fit,minmax(136px,136px))] gap-6">
-                                @foreach ($callCenterResourcesSection['buttons'] as $button)
-                                    @php $opensInNewTab = $button['open_in_new_tab'] ?? true; @endphp
-                                    <a href="{{ $button['url'] }}" @if ($opensInNewTab) target="_blank" rel="noopener noreferrer" @endif
-                                        class="group flex h-full flex-col overflow-hidden rounded-2xl border border-brand-secondary/10 bg-white shadow-sm transition duration-200 hover:-translate-y-1 hover:shadow-md">
-                                        <div class="bg-white">
-                                            <img src="{{ $button['image'] }}" alt="{{ $button['label'] }}"
-                                                class="block w-full">
-                                        </div>
-
-                                        <div
-                                            class="flex flex-1 items-center justify-center border-t border-brand-secondary/10 px-4 py-3">
-                                            <h3
-                                                class="text-center text-sm font-semibold uppercase tracking-wide text-brand-secondary">
-                                                {{ $button['label'] }}
-                                            </h3>
-                                        </div>
-                                    </a>
-                                @endforeach
-                            </div>
-                        </section>
-                    @endif
-
                 </div>
 
                 @if ($generalSection)
@@ -244,18 +213,18 @@
             @endforeach
         </div>
 
-        @if ((! empty($otherResourcesSection) && ! $isCallCenterHome) || $humanResourcesOtherResourcesSection !== null || ! empty($informaticaOtherResourcesSection) || ! empty($informaticaAccessSection) || ! empty($legalOtherResourcesSection) || ! empty($sparePartsResourcesSection) || ! empty($financingOtherResourcesSection) || ! empty($logisticsResourcesSection))
+        @if (! empty($otherResourcesSections) || ! empty($informaticaAccessSection) || ! empty($sparePartsResourcesSection) || ! empty($logisticsResourcesSection))
             <div class="space-y-8">
-                @if (! empty($otherResourcesSection) && ! $isCallCenterHome)
+                @foreach ($otherResourcesSections as $section)
                     <section class="mt-8 rounded-3xl border border-brand-secondary/10 bg-white p-6 shadow-sm">
                         <div class="mb-5 flex flex-col items-center gap-2 sm:relative sm:block">
                             <h2 class="text-center text-2xl font-bold tracking-tight text-brand-secondary">
-                                {{ $otherResourcesSection['title'] }}
+                                {{ $section['title'] }}
                             </h2>
                         </div>
 
                         <div class="grid justify-center grid-cols-[repeat(auto-fit,minmax(136px,136px))] gap-6">
-                                @foreach ($otherResourcesSection['buttons'] as $button)
+                                @foreach ($section['buttons'] as $button)
                                     @php $opensInNewTab = $button['open_in_new_tab'] ?? true; @endphp
                                     <a href="{{ $button['url'] }}" @if ($opensInNewTab) target="_blank" rel="noopener noreferrer" @endif
                                         class="group flex h-full flex-col overflow-hidden rounded-2xl border border-brand-secondary/10 bg-white shadow-sm transition duration-200 hover:-translate-y-1 hover:shadow-md">
@@ -275,71 +244,7 @@
                                 @endforeach
                         </div>
                     </section>
-                @endif
-
-                @if ($humanResourcesOtherResourcesSection !== null)
-                    <section class="mt-8 rounded-3xl border border-brand-secondary/10 bg-white p-6 shadow-sm">
-                        <div class="mb-5 flex flex-col items-center gap-2 sm:relative sm:block">
-                            <h2 class="text-center text-2xl font-bold tracking-tight text-brand-secondary">
-                                {{ $humanResourcesOtherResourcesSection['title'] }}
-                            </h2>
-                        </div>
-
-                        @if (! empty($humanResourcesOtherResourcesSection['buttons']))
-                            <div class="grid justify-center grid-cols-[repeat(auto-fit,minmax(136px,136px))] gap-6">
-                                @foreach ($humanResourcesOtherResourcesSection['buttons'] as $button)
-                                    @php $opensInNewTab = $button['open_in_new_tab'] ?? true; @endphp
-                                    <a href="{{ $button['url'] }}" @if ($opensInNewTab) target="_blank" rel="noopener noreferrer" @endif
-                                        class="group flex h-full flex-col overflow-hidden rounded-2xl border border-brand-secondary/10 bg-white shadow-sm transition duration-200 hover:-translate-y-1 hover:shadow-md">
-                                        <div class="bg-white">
-                                            <img src="{{ $button['image'] }}" alt="{{ $button['label'] }}"
-                                                class="block w-full">
-                                        </div>
-
-                                        <div
-                                            class="flex flex-1 items-center justify-center border-t border-brand-secondary/10 px-4 py-3">
-                                            <h3
-                                                class="text-center text-sm font-semibold uppercase tracking-wide text-brand-secondary">
-                                                {{ $button['label'] }}
-                                            </h3>
-                                        </div>
-                                    </a>
-                                @endforeach
-                            </div>
-                        @endif
-                    </section>
-                @endif
-
-                @if (! empty($informaticaOtherResourcesSection))
-                    <section class="mt-8 rounded-3xl border border-brand-secondary/10 bg-white p-6 shadow-sm">
-                        <div class="mb-5 flex flex-col items-center gap-2 sm:relative sm:block">
-                            <h2 class="text-center text-2xl font-bold tracking-tight text-brand-secondary">
-                                {{ $informaticaOtherResourcesSection['title'] }}
-                            </h2>
-                        </div>
-
-                        <div class="grid justify-center grid-cols-[repeat(auto-fit,minmax(136px,136px))] gap-6">
-                            @foreach ($informaticaOtherResourcesSection['buttons'] as $button)
-                                @php $opensInNewTab = $button['open_in_new_tab'] ?? true; @endphp
-                                <a href="{{ $button['url'] }}" @if ($opensInNewTab) target="_blank" rel="noopener noreferrer" @endif
-                                    class="group flex h-full flex-col overflow-hidden rounded-2xl border border-brand-secondary/10 bg-white shadow-sm transition duration-200 hover:-translate-y-1 hover:shadow-md">
-                                    <div class="bg-white">
-                                        <img src="{{ $button['image'] }}" alt="{{ $button['label'] }}"
-                                            class="block w-full">
-                                    </div>
-
-                                    <div
-                                        class="flex flex-1 items-center justify-center border-t border-brand-secondary/10 px-4 py-3">
-                                        <h3
-                                            class="text-center text-sm font-semibold uppercase tracking-wide text-brand-secondary">
-                                            {{ $button['label'] }}
-                                        </h3>
-                                    </div>
-                                </a>
-                            @endforeach
-                        </div>
-                    </section>
-                @endif
+                @endforeach
 
                 @if (! empty($informaticaAccessSection))
                     <section class="mt-8 rounded-3xl border border-brand-secondary/10 bg-white p-6 shadow-sm">

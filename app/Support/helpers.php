@@ -13,15 +13,15 @@ if (! function_exists('app_effective_roles')) {
             return [];
         }
 
-        $viewerRole = app_role_viewer_selected_role($user);
+        $viewerRoles = app_role_viewer_selected_roles($user);
 
-        if ($viewerRole !== null) {
-            return [$viewerRole];
+        if ($viewerRoles !== null) {
+            return $viewerRoles;
         }
 
         return array_values(array_unique(array_filter([
             $user->role,
-            $user->extra_role,
+            ...$user->functionalRoleKeys(),
         ])));
     }
 }
@@ -238,7 +238,10 @@ if (! function_exists('app_default_admin_permissions_for')) {
 
         return collect(app_admin_permission_definitions())
             ->filter(function (array $definition) use ($user): bool {
-                return in_array($user->role, $definition['default_roles'] ?? [], true);
+                return array_intersect(
+                    array_values(array_filter([$user->role, ...$user->functionalRoleKeys()])),
+                    $definition['default_roles'] ?? [],
+                ) !== [];
             })
             ->keys()
             ->values()
@@ -253,10 +256,10 @@ if (! function_exists('app_user_has_admin_permission')) {
             return false;
         }
 
-        $viewerRole = app_role_viewer_selected_role($user);
+        $viewerRoles = app_role_viewer_selected_roles($user);
 
-        if ($viewerRole !== null) {
-            return app_role_has_admin_permission($viewerRole, $permissionKey);
+        if ($viewerRoles !== null) {
+            return app_effective_permission_for_roles($viewerRoles, $permissionKey);
         }
 
         return app_user_has_admin_permission_for_real_identity($user, $permissionKey);
@@ -285,7 +288,10 @@ if (! function_exists('app_user_has_admin_permission_for_real_identity')) {
             return true;
         }
 
-        $roles = array_values(array_filter([$user->role, $user->extra_role], static fn (?string $role): bool => filled($role)));
+        $roles = array_values(array_filter([
+            $user->role,
+            ...$user->functionalRoleKeys(),
+        ], static fn (?string $role): bool => filled($role)));
         $roleOverrides = AdminPermissionGrant::query()
             ->where('permission_key', $permissionKey)
             ->whereIn('group_role', $roles)
@@ -420,10 +426,10 @@ if (! function_exists('app_visible_role')) {
             return null;
         }
 
-        $viewerRole = app_role_viewer_selected_role($user);
+        $viewerRoles = app_role_viewer_selected_roles($user);
 
-        if ($viewerRole !== null) {
-            return $viewerRole;
+        if ($viewerRoles !== null) {
+            return $viewerRoles[0] ?? null;
         }
 
         return $user->role;
@@ -442,19 +448,21 @@ if (! function_exists('app_role_viewer_active')) {
     {
         $user ??= auth()->user();
 
-        $viewerRole = app_role_viewer_selected_role($user);
-
-        return $viewerRole !== null
-            && ! ($viewerRole === $user->role && blank($user->extra_role));
+        return app_role_viewer_selected_roles($user) !== null;
     }
 }
 
 if (! function_exists('app_visible_role_label')) {
     function app_visible_role_label(?User $user = null): string
     {
-        $role = app_visible_role($user);
+        $viewerRoles = app_role_viewer_selected_roles($user);
+        if ($viewerRoles !== null) {
+            return collect($viewerRoles)
+                ->map(fn (string $role): string => User::roleLabels()[$role] ?? $role)
+                ->implode(' · ');
+        }
 
-        return User::roleLabels()[$role] ?? 'Admin';
+        return User::roleLabels()[app_visible_role($user)] ?? 'Admin';
     }
 }
 
@@ -480,9 +488,15 @@ if (! function_exists('app_role_viewer_options')) {
             return [];
         }
 
-        return $user->role === User::ROLE_ADMIN
+        $options = $user->role === User::ROLE_ADMIN
             ? User::roleLabels()
             : User::extraRoleLabels();
+
+        foreach (app_role_viewer_combination_options($user) as $key => $label) {
+            $options[$key] = $label;
+        }
+
+        return $options;
     }
 }
 
@@ -504,12 +518,105 @@ if (! function_exists('app_role_viewer_selected_role')) {
     }
 }
 
+if (! function_exists('app_role_viewer_combination_options')) {
+    function app_role_viewer_combination_options(?User $user = null): array
+    {
+        $user ??= auth()->user();
+
+        if (! $user || ! app_role_viewer_enabled($user)) {
+            return [];
+        }
+
+        return User::query()
+            ->whereHas('functionalRoles')
+            ->with('functionalRoles')
+            ->get(['id', 'role'])
+            ->map(function (User $candidate): ?array {
+                $roles = $candidate->functionalRoleKeys();
+                if (count($roles) < 2) {
+                    return null;
+                }
+
+                sort($roles);
+                $key = 'combo:' . $candidate->role . '|' . implode('|', $roles);
+                $labels = collect($roles)
+                    ->map(fn (string $role): string => User::extraRoleLabels()[$role] ?? $role)
+                    ->implode(' + ');
+
+                return [$key, (User::baseRoleLabels()[$candidate->role] ?? $candidate->role) . ' · ' . $labels];
+            })
+            ->filter()
+            ->unique(fn (array $option): string => $option[0])
+            ->sortBy(fn (array $option): string => $option[1])
+            ->mapWithKeys(fn (array $option): array => [$option[0] => $option[1]])
+            ->all();
+    }
+}
+
+if (! function_exists('app_role_viewer_selected_roles')) {
+    /** @return array<int, string>|null */
+    function app_role_viewer_selected_roles(?User $user = null): ?array
+    {
+        $user ??= auth()->user();
+
+        if (! $user || ! app_role_viewer_enabled($user)) {
+            return null;
+        }
+
+        $activeRoles = session('role_viewer.active_roles');
+        if (is_array($activeRoles) && $activeRoles !== []) {
+            return array_values(array_filter($activeRoles, 'is_string'));
+        }
+
+        $activeRole = session('role_viewer.active_role');
+        if (! is_string($activeRole) || ! array_key_exists($activeRole, app_role_viewer_options($user))) {
+            return null;
+        }
+
+        if (str_starts_with($activeRole, 'combo:')) {
+            $parts = explode('|', substr($activeRole, 6));
+            return array_values(array_filter($parts, 'is_string'));
+        }
+
+        return [$activeRole];
+    }
+}
+
+if (! function_exists('app_effective_permission_for_roles')) {
+    function app_effective_permission_for_roles(array $roles, string $permissionKey): bool
+    {
+        if (! in_array($permissionKey, app_admin_permission_keys(), true)) {
+            return false;
+        }
+
+        if (in_array(User::ROLE_ADMIN, $roles, true)) {
+            return true;
+        }
+
+        $overrides = AdminPermissionGrant::query()
+            ->where('permission_key', $permissionKey)
+            ->whereIn('group_role', $roles)
+            ->get(['group_role', 'is_revoked']);
+
+        if ($overrides->contains('is_revoked', true)) {
+            return false;
+        }
+
+        if ($overrides->contains('is_revoked', false)) {
+            return true;
+        }
+
+        $definitions = app_admin_permission_definitions();
+        $defaultRoles = $definitions[$permissionKey]['default_roles'] ?? [];
+
+        return array_intersect($roles, $defaultRoles) !== [];
+    }
+}
+
 if (! function_exists('app_salesforce_url_for')) {
     function app_salesforce_url_for(?User $user = null): string
     {
-        $visibleRole = app_visible_role($user);
-
-        if (in_array($visibleRole, [User::ROLE_STORE_MANAGER, User::ROLE_AREA_MANAGER], true)) {
+        if (app_user_has_any_role($user, [User::ROLE_STORE_MANAGER, User::ROLE_AREA_MANAGER])) {
             return 'https://hrmotor.lightning.force.com/lightning/n/Veh_culos';
         }
 

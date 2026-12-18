@@ -97,7 +97,8 @@ final class AppHrMotorErrorService
             ->where(function (Builder $query) use ($roleValues): void {
                 $query
                     ->whereIn('role', $roleValues)
-                    ->orWhereIn('extra_role', $roleValues);
+                    ->orWhereIn('extra_role', $roleValues)
+                    ->orWhereHas('functionalRoles', fn (Builder $roles): Builder => $roles->whereIn('role_key', $roleValues));
             })
             ->where(function (Builder $query): void {
                 $query
@@ -116,8 +117,7 @@ final class AppHrMotorErrorService
     {
         $labels = User::roleLabels();
 
-        return collect(['role', 'extra_role'])
-            ->map(fn (string $field): mixed => $user->{$field} ?? null)
+        return collect([$user->role, ...$user->functionalRoleKeys()])
             ->filter(fn (mixed $value): bool => is_string($value) && in_array($value, $this->salesforceIdMissingRoleValues(), true))
             ->map(fn (string $value): ?string => $labels[$value] ?? null)
             ->filter(fn (?string $label): bool => $label !== null)

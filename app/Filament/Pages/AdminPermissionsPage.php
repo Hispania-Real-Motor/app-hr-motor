@@ -242,7 +242,7 @@ class AdminPermissionsPage extends Page
         abort_unless($user instanceof User, 404);
         abort_if($user->is(auth()->user()), 422, 'No puedes modificar tus propios permisos directos desde esta pantalla.');
 
-        $roles = array_values(array_filter([$user->role, $user->extra_role]));
+        $roles = array_values(array_filter([$user->role, ...$user->functionalRoleKeys()]));
         $inheritedKeys = array_merge(
             array_values(array_diff($this->defaultPermissionKeysForRole($user->role), $this->revokedPermissionKeysForRoles($roles))),
             AdminPermissionGrant::query()
@@ -346,7 +346,12 @@ class AdminPermissionsPage extends Page
             ->merge(collect(User::extraRoleLabels())->map(fn (string $label, string $role): array => [
                 'label' => $label,
                 'type' => 'Rol adicional',
-                'users_count' => User::query()->where('extra_role', $role)->count(),
+                'users_count' => User::query()
+                    ->where(function (Builder $query) use ($role): void {
+                        $query->where('extra_role', $role)
+                            ->orWhereHas('functionalRoles', fn (Builder $roles): Builder => $roles->where('role_key', $role));
+                    })
+                    ->count(),
             ]))
             ->all();
     }
@@ -402,7 +407,7 @@ class AdminPermissionsPage extends Page
 
         $roleKeys = $this->defaultPermissionKeysForRole($user->role);
         $roleOverrides = AdminPermissionGrant::query()
-            ->whereIn('group_role', array_values(array_filter([$user->role, $user->extra_role])))
+            ->whereIn('group_role', array_values(array_filter([$user->role, ...$user->functionalRoleKeys()])))
             ->get(['permission_key', 'is_revoked']);
         $extraKeys = $roleOverrides->where('is_revoked', false)->pluck('permission_key')->all();
         $revokedKeys = $roleOverrides->where('is_revoked', true)->pluck('permission_key')->all();
@@ -427,6 +432,7 @@ class AdminPermissionsPage extends Page
             })
             ->orderBy('name')
             ->limit(50)
+            ->with('functionalRoles')
             ->get(['id', 'name', 'email', 'role', 'extra_role']);
     }
 

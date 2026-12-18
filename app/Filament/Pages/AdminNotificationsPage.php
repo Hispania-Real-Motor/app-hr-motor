@@ -16,6 +16,7 @@ use Filament\Schemas\Components\Actions;
 use Filament\Schemas\Components\EmbeddedSchema;
 use Filament\Schemas\Components\Form;
 use Filament\Schemas\Schema;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Facades\Notification as NotificationSender;
 
 class AdminNotificationsPage extends Page
@@ -121,7 +122,10 @@ class AdminNotificationsPage extends Page
         $recipientQuery = User::query()->where('is_active', true);
 
         if (! $sendToAllUsers) {
-            $recipientQuery->whereIn('extra_role', $selectedTargets);
+            $recipientQuery->where(function (Builder $query) use ($selectedTargets): void {
+                $query->whereIn('extra_role', $selectedTargets)
+                    ->orWhereHas('functionalRoles', fn (Builder $roleQuery) => $roleQuery->whereIn('role_key', $selectedTargets));
+            });
         }
 
         $recipients = $recipientQuery->get();

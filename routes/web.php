@@ -1400,6 +1400,33 @@ Route::middleware('auth')->group(function () {
             ]
             : null;
 
+        $otherResourcesByRole = [
+            User::ROLE_MARKETING => $otherResourcesSection,
+            User::ROLE_HUMAN_RESOURCES => $humanResourcesOtherResourcesSection,
+            User::ROLE_INFORMATION_TECHNOLOGY => $informaticaOtherResourcesSection,
+            User::ROLE_LEGAL => $legalOtherResourcesSection,
+            User::ROLE_FINANCING => $financingOtherResourcesSection,
+            User::ROLE_CALL_CENTER => $callCenterResourcesSection,
+        ];
+
+        $orderedFunctionalRoles = array_values(array_filter(
+            app_role_viewer_selected_roles($authUser) ?? app_effective_roles($authUser),
+            fn (string $role): bool => array_key_exists($role, $otherResourcesByRole),
+        ));
+        $otherResourceButtons = collect($orderedFunctionalRoles)
+            ->map(fn (string $role): ?array => $otherResourcesByRole[$role] ?? null)
+            ->filter()
+            ->flatMap(fn (array $section): array => $section['buttons'] ?? [])
+            ->unique(fn (array $button): string => ($button['label'] ?? '') . '|' . ($button['url'] ?? ''))
+            ->values()
+            ->all();
+        $otherResourcesSections = $otherResourceButtons === []
+            ? []
+            : [[
+                'title' => 'Otros recursos',
+                'buttons' => $otherResourceButtons,
+            ]];
+
         $videos = [
             [
                 'title' => 'Firma electrónica DocuSign',
@@ -1429,7 +1456,7 @@ Route::middleware('auth')->group(function () {
         $magazine = MonthlyMagazineSetting::current();
         $homeLeaderboardMovements = $trendService->buildMovementMap($homeLeaderboardEntries);
 
-        return view('home', compact('buttonSections', 'otherResourcesSection', 'humanResourcesOtherResourcesSection', 'informaticaOtherResourcesSection', 'informaticaAccessSection', 'legalOtherResourcesSection', 'callCenterResourcesSection', 'sparePartsResourcesSection', 'financingOtherResourcesSection', 'logisticsResourcesSection', 'videos', 'homeLeaderboardEntries', 'homeLeaderboardMovements', 'itSupportUrl', 'magazine'));
+        return view('home', compact('buttonSections', 'otherResourcesSections', 'callCenterResourcesSection', 'informaticaAccessSection', 'sparePartsResourcesSection', 'logisticsResourcesSection', 'videos', 'homeLeaderboardEntries', 'homeLeaderboardMovements', 'itSupportUrl', 'magazine'));
     })->name('home');
 
     Route::get('/videos', function () {

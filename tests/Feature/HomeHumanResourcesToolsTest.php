@@ -104,4 +104,38 @@ class HomeHumanResourcesToolsTest extends TestCase
             ->assertSee('Coches de cortesía')
             ->assertSee('Citas garantías HR');
     }
+
+    public function test_informatica_and_marketing_share_one_other_resources_section_in_role_order(): void
+    {
+        $user = User::factory()->create([
+            'role' => User::ROLE_USER,
+            'email' => 'it-marketing@example.com',
+        ]);
+        $user->functionalRoles()->createMany([
+            ['role_key' => User::ROLE_INFORMATION_TECHNOLOGY],
+            ['role_key' => User::ROLE_MARKETING],
+        ]);
+
+        $html = $this->actingAs($user)->get(route('home'))->assertOk()->getContent();
+
+        $this->assertSame(1, substr_count($html, 'Otros recursos'));
+        $this->assertLessThan(strpos($html, 'Jottacloud'), strpos($html, 'Google Meet'));
+    }
+
+    public function test_informatica_and_marketing_reverse_the_other_resources_order_when_assignments_are_reversed(): void
+    {
+        $user = User::factory()->create([
+            'role' => User::ROLE_USER,
+            'email' => 'marketing-it@example.com',
+        ]);
+        $user->functionalRoles()->createMany([
+            ['role_key' => User::ROLE_MARKETING],
+            ['role_key' => User::ROLE_INFORMATION_TECHNOLOGY],
+        ]);
+
+        $html = $this->actingAs($user)->get(route('home'))->assertOk()->getContent();
+
+        $this->assertSame(1, substr_count($html, 'Otros recursos'));
+        $this->assertLessThan(strpos($html, 'Jottacloud'), strpos($html, 'Google Meet'));
+    }
 }
