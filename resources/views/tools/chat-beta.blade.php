@@ -83,9 +83,9 @@
             data-chat-mobile-sidebar-open="false"
         >
         <div class="fixed inset-0 top-[calc(5rem+1px)] z-40 invisible opacity-0 pointer-events-none bg-slate-950/20 transition-opacity duration-300 md:hidden" aria-hidden="true" data-chat-mobile-sidebar-backdrop data-chat-sidebar-overlay></div>
-        <aside class="fixed left-0 top-[calc(5rem+1px)] z-50 flex h-[calc(100dvh-5rem-1px)] w-[4.75rem] max-w-[4.75rem] translate-x-0 overflow-hidden border-r border-slate-200 bg-white shadow-[12px_0_40px_rgba(15,23,42,0.04)] will-change-transform transform-gpu transition-[width,min-width,max-width,transform] duration-300 ease-in-out md:static md:z-auto md:h-full md:w-[21rem] md:max-w-[21rem] md:translate-x-0" aria-label="Conversaciones" data-chat-sidebar>
+        <aside class="fixed left-0 top-[calc(5rem+1px)] z-50 flex h-[calc(100dvh-5rem-1px)] w-0 min-w-0 max-w-0 translate-x-0 overflow-hidden border-r-0 bg-white shadow-none will-change-transform transform-gpu transition-[width,min-width,max-width,transform] duration-300 ease-in-out md:static md:z-auto md:h-full md:w-[21rem] md:min-w-0 md:max-w-[21rem] md:translate-x-0 md:border-r md:border-slate-200 md:shadow-[12px_0_40px_rgba(15,23,42,0.04)]" aria-label="Conversaciones" data-chat-sidebar>
             <div class="relative h-full w-full">
-            <div data-chat-sidebar-expanded-shell aria-hidden="true" class="absolute inset-0 flex h-full flex-col opacity-0 translate-x-[-8px] pointer-events-none transition-all duration-300 ease-in-out md:opacity-100 md:translate-x-0 md:pointer-events-auto">
+            <div data-chat-sidebar-expanded-shell aria-hidden="true" class="absolute inset-0 flex h-full w-[21rem] min-w-[21rem] flex-col opacity-0 translate-x-[-8px] pointer-events-none transition-all duration-300 ease-in-out md:opacity-100 md:translate-x-0 md:pointer-events-auto">
             <div class="flex min-h-[4.75rem] items-center border-b border-slate-200 px-4 py-2">
                 <div class="flex w-full items-center gap-2">
                         <button type="button" data-chat-sidebar-tab="favorites" aria-pressed="false"
@@ -390,7 +390,7 @@
             </div>
             </div>
 
-            <div class="absolute inset-0 flex h-full w-[4.75rem] flex-col items-center justify-center border-r border-slate-200 bg-white px-2 py-4 shadow-[12px_0_40px_rgba(15,23,42,0.04)] opacity-100 pointer-events-auto translate-x-0 scale-100 transition-all duration-300 ease-in-out md:opacity-0 md:pointer-events-none md:translate-x-2 md:scale-95" aria-hidden="false" data-chat-sidebar-collapsed-shell data-chat-mobile-sidebar-rail>
+            <div class="absolute inset-0 flex h-full w-[4.75rem] flex-col items-center justify-center border-r border-slate-200 bg-white px-2 py-4 shadow-[12px_0_40px_rgba(15,23,42,0.04)] opacity-100 pointer-events-auto translate-x-0 scale-100 transition-all duration-300 ease-in-out max-md:hidden md:opacity-0 md:pointer-events-none md:translate-x-2 md:scale-95" aria-hidden="false" data-chat-sidebar-collapsed-shell data-chat-mobile-sidebar-rail>
                 <button
                     type="button"
                     data-chat-sidebar-expand-button
@@ -406,7 +406,7 @@
             </div>
         </aside>
 
-        <section class="relative flex min-w-0 flex-1 flex-col bg-slate-100" data-chat-conversation-pane>
+        <section class="relative flex min-w-0 flex-1 flex-col overflow-x-hidden bg-slate-100" data-chat-conversation-pane>
             @if ($selectedConversation)
                 <div class="absolute inset-0 z-30 hidden items-center justify-center bg-slate-100" data-chat-conversation-loader role="status" aria-live="polite">
                     <div class="flex flex-col items-center gap-3 text-sm font-medium text-slate-600">
@@ -431,18 +431,22 @@
                 </div>
 
                 <header class="flex min-h-[4.75rem] items-center justify-between gap-4 border-b border-slate-200 bg-white px-5 py-2">
-                    <div class="flex min-w-0 items-center gap-3 {{ $selectedConversationIsGroup ? '' : 'hidden' }}" data-chat-header-group-shell>
-                        <button
-                            type="button"
-                            class="inline-flex h-10 w-10 shrink-0 cursor-pointer items-center justify-center rounded-2xl border border-slate-200 text-slate-500 transition hover:bg-slate-100 hover:text-brand-primary md:hidden"
-                            aria-label="Abrir panel lateral"
-                            aria-expanded="false"
-                            data-chat-mobile-sidebar-toggle
-                        >
-                            <svg xmlns="http://www.w3.org/2000/svg" class="block h-4 w-4 shrink-0 transition-transform duration-300" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" data-chat-mobile-sidebar-icon>
-                                <path stroke-linecap="round" stroke-linejoin="round" d="m9 18 6-6-6-6"></path>
-                            </svg>
-                        </button>
+                    <div class="flex min-w-0 items-center gap-0 {{ $selectedConversationIsGroup ? '' : 'hidden' }}" data-chat-header-group-shell>
+                        <span class="flex h-10 w-0 shrink-0 overflow-hidden opacity-0 transition-[width,margin-right,opacity] duration-300 ease-in-out motion-reduce:transition-none" data-chat-header-sidebar-slot aria-hidden="true">
+                            <button
+                                type="button"
+                                class="inline-flex h-10 w-10 shrink-0 cursor-pointer items-center justify-center rounded-2xl border border-slate-200 text-slate-500 transition hover:bg-slate-100 hover:text-brand-primary"
+                                aria-label="Abrir conversaciones"
+                                title="Abrir conversaciones"
+                                aria-expanded="false"
+                                data-chat-mobile-sidebar-toggle
+                            >
+                                <span class="contents" data-chat-mobile-sidebar-icon>
+                                    <x-heroicon-o-bars-3 class="block h-5 w-5 shrink-0" data-chat-sidebar-open-icon />
+                                    <x-heroicon-o-x-mark class="hidden h-5 w-5 shrink-0" data-chat-sidebar-close-icon />
+                                </span>
+                            </button>
+                        </span>
 
                         <div class="group flex min-w-0 items-center gap-3">
                             <div class="{{ $selectedConversationGroupAvatarUrl ? '' : 'hidden' }}" data-chat-group-header-avatar-shell>
@@ -491,54 +495,60 @@
                             </button>
                         </div>
                     </div>
-                    <div class="flex min-w-0 items-center gap-3 {{ $selectedConversationIsGroup ? 'hidden' : '' }}" data-chat-header-private-shell>
-                        <button
-                            type="button"
-                            class="inline-flex h-10 w-10 shrink-0 cursor-pointer items-center justify-center rounded-2xl border border-slate-200 text-slate-500 transition hover:bg-slate-100 hover:text-brand-primary md:hidden"
-                            aria-label="Abrir panel lateral"
-                            aria-expanded="false"
-                            data-chat-mobile-sidebar-toggle
-                        >
-                            <svg xmlns="http://www.w3.org/2000/svg" class="block h-4 w-4 shrink-0 transition-transform duration-300" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" data-chat-mobile-sidebar-icon>
-                                <path stroke-linecap="round" stroke-linejoin="round" d="m9 18 6-6-6-6"></path>
-                            </svg>
-                        </button>
+                    <div class="flex min-w-0 items-center gap-0 {{ $selectedConversationIsGroup ? 'hidden' : '' }}" data-chat-header-private-shell>
+                        <span class="flex h-10 w-0 shrink-0 overflow-hidden opacity-0 transition-[width,margin-right,opacity] duration-300 ease-in-out motion-reduce:transition-none" data-chat-header-sidebar-slot aria-hidden="true">
+                            <button
+                                type="button"
+                                class="inline-flex h-10 w-10 shrink-0 cursor-pointer items-center justify-center rounded-2xl border border-slate-200 text-slate-500 transition hover:bg-slate-100 hover:text-brand-primary"
+                                aria-label="Abrir conversaciones"
+                                title="Abrir conversaciones"
+                                aria-expanded="false"
+                                data-chat-mobile-sidebar-toggle
+                            >
+                                <span class="contents" data-chat-mobile-sidebar-icon>
+                                    <x-heroicon-o-bars-3 class="block h-5 w-5 shrink-0" data-chat-sidebar-open-icon />
+                                    <x-heroicon-o-x-mark class="hidden h-5 w-5 shrink-0" data-chat-sidebar-close-icon />
+                                </span>
+                            </button>
+                        </span>
 
-                        <button
-                            type="button"
-                            data-chat-private-header-avatar-button
-                            data-chat-private-header-avatar-src="{{ $selectedParticipantAvatarUrl }}"
-                            data-chat-private-header-avatar-alt="Avatar de {{ $selectedParticipantName }}"
-                            data-chat-private-header-avatar-title="{{ $selectedParticipantName }}"
-                            @click.stop="openImage({ src: $el.dataset.chatPrivateHeaderAvatarSrc, alt: $el.dataset.chatPrivateHeaderAvatarAlt, title: $el.dataset.chatPrivateHeaderAvatarTitle })"
-                            class="group relative cursor-pointer overflow-hidden rounded-2xl focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-primary/40"
-                            aria-label="Ampliar imagen de {{ $selectedParticipantName }}"
-                        >
-                            <img src="{{ $selectedParticipantAvatarUrl }}" alt="Avatar de {{ $selectedParticipantName }}" class="h-11 w-11 rounded-2xl object-cover transition duration-300 group-hover:scale-105 group-hover:brightness-75" data-chat-private-header-avatar>
-                            <span class="pointer-events-none absolute inset-0 flex items-center justify-center rounded-2xl bg-brand-secondary/0 text-[10px] font-semibold uppercase tracking-[0.18em] text-white opacity-0 transition duration-300 group-hover:bg-brand-secondary/35 group-hover:opacity-100">
-                                Ver
-                            </span>
-                        </button>
-                        <a
-                            href="{{ $selectedParticipantProfileUrl }}"
-                            class="min-w-0 transition hover:opacity-90"
-                            aria-label="Ver perfil de {{ $selectedParticipantName }}"
-                            data-chat-header-profile-link
-                            data-chat-private-header-profile-link
-                        >
-                            <span class="flex min-w-0 items-center gap-2">
-                                <h1 class="truncate text-base font-semibold text-brand-secondary" data-chat-private-header-name>{{ $selectedParticipantName }}</h1>
-                                <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4 shrink-0 text-amber-500 {{ $selectedParticipantIsFavorite ? '' : 'hidden' }}" viewBox="0 0 24 24" fill="none" aria-hidden="true" data-chat-favorite-star>
+                        <div class="group flex min-w-0 items-center gap-3">
+                            <button
+                                type="button"
+                                data-chat-private-header-avatar-button
+                                data-chat-private-header-avatar-src="{{ $selectedParticipantAvatarUrl }}"
+                                data-chat-private-header-avatar-alt="Avatar de {{ $selectedParticipantName }}"
+                                data-chat-private-header-avatar-title="{{ $selectedParticipantName }}"
+                                @click.stop="openImage({ src: $el.dataset.chatPrivateHeaderAvatarSrc, alt: $el.dataset.chatPrivateHeaderAvatarAlt, title: $el.dataset.chatPrivateHeaderAvatarTitle })"
+                                class="group relative cursor-pointer overflow-hidden rounded-2xl focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-primary/40"
+                                aria-label="Ampliar imagen de {{ $selectedParticipantName }}"
+                            >
+                                <img src="{{ $selectedParticipantAvatarUrl }}" alt="Avatar de {{ $selectedParticipantName }}" class="h-11 w-11 rounded-2xl object-cover transition duration-300 group-hover:scale-105 group-hover:brightness-75" data-chat-private-header-avatar>
+                                <span class="pointer-events-none absolute inset-0 flex items-center justify-center rounded-2xl bg-brand-secondary/0 text-[10px] font-semibold uppercase tracking-[0.18em] text-white opacity-0 transition duration-300 group-hover:bg-brand-secondary/35 group-hover:opacity-100">
+                                    Ver
+                                </span>
+                            </button>
+                            <a
+                                href="{{ $selectedParticipantProfileUrl }}"
+                                class="min-w-0 transition hover:opacity-90"
+                                aria-label="Ver perfil de {{ $selectedParticipantName }}"
+                                data-chat-header-profile-link
+                                data-chat-private-header-profile-link
+                            >
+                                <span class="flex min-w-0 items-center gap-2">
+                                    <h1 class="truncate text-base font-semibold text-brand-secondary" data-chat-private-header-name>{{ $selectedParticipantName }}</h1>
+                                    <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4 shrink-0 text-amber-500 {{ $selectedParticipantIsFavorite ? '' : 'hidden' }}" viewBox="0 0 24 24" fill="none" aria-hidden="true" data-chat-favorite-star>
                                     <path d="M11.245 4.174C11.4765 3.50808 11.5922 3.17513 11.7634 3.08285C11.9115 3.00298 12.0898 3.00298 12.238 3.08285C12.4091 3.17513 12.5248 3.50808 12.7563 4.174L14.2866 8.57639C14.3525 8.76592 14.3854 8.86068 14.4448 8.93125C14.4972 8.99359 14.5641 9.04218 14.6396 9.07278C14.725 9.10743 14.8253 9.10947 15.0259 9.11356L19.6857 9.20852C20.3906 9.22288 20.743 9.23007 20.8837 9.36432C21.0054 9.48051 21.0605 9.65014 21.0303 9.81569C20.9955 10.007 20.7146 10.2199 20.1528 10.6459L16.4387 13.4616C16.2788 13.5829 16.1989 13.6435 16.1501 13.7217C16.107 13.7909 16.0815 13.8695 16.0757 13.9507C16.0692 14.0427 16.0982 14.1387 16.1563 14.3308L17.506 18.7919C17.7101 19.4667 17.8122 19.8041 17.728 19.9793C17.6551 20.131 17.5108 20.2358 17.344 20.2583C17.1513 20.2842 16.862 20.0829 16.2833 19.6802L12.4576 17.0181C12.2929 16.9035 12.2106 16.8462 12.1211 16.8239C12.042 16.8043 11.9593 16.8043 11.8803 16.8239C11.7908 16.8462 11.7084 16.9035 11.5437 17.0181L7.71805 19.6802C7.13937 20.0829 6.85003 20.2842 6.65733 20.2583C6.49056 20.2358 6.34626 20.131 6.27337 19.9793C6.18915 19.8041 6.29123 19.4667 6.49538 18.7919L7.84503 14.3308C7.90313 14.1387 7.93218 14.0427 7.92564 13.9507C7.91986 13.8695 7.89432 13.7909 7.85123 13.7217C7.80246 13.6435 7.72251 13.5829 7.56262 13.4616L3.84858 10.6459C3.28678 10.2199 3.00588 10.007 2.97101 9.81569C2.94082 9.65014 2.99594 9.48051 3.11767 9.36432C3.25831 9.23007 3.61074 9.22289 4.31559 9.20852L8.9754 9.11356C9.176 9.10947 9.27631 9.10743 9.36177 9.07278C9.43726 9.04218 9.50414 8.99359 9.55657 8.93125C9.61593 8.86068 9.64887 8.76592 9.71475 8.57639L11.245 4.174Z" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
                                 </svg>
-                            </span>
-                            <p class="truncate text-xs text-slate-500" data-chat-private-header-role>
-                                {{ $selectedParticipantChatRoleLabel }} &middot; {{ $selectedParticipantDealershipName }}
-                                @if ($selectedParticipantIsDisabled)
-                                    <span class="ml-2 inline-flex rounded-full bg-slate-200 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-[0.16em] text-slate-600">Desactivado</span>
-                                @endif
-                            </p>
-                        </a>
+                                </span>
+                                <p class="truncate text-xs text-slate-500" data-chat-private-header-role>
+                                    {{ $selectedParticipantChatRoleLabel }} &middot; {{ $selectedParticipantDealershipName }}
+                                    @if ($selectedParticipantIsDisabled)
+                                        <span class="ml-2 inline-flex rounded-full bg-slate-200 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-[0.16em] text-slate-600">Desactivado</span>
+                                    @endif
+                                </p>
+                            </a>
+                        </div>
                     </div>
                     </div>
 
@@ -954,7 +964,24 @@
                     </form>
                 </footer>
             @else
-                <div class="flex min-w-0 w-full max-w-full flex-1 items-center justify-center overflow-x-hidden px-4 py-10 pl-[5.75rem] sm:px-10 sm:py-12 sm:pl-[6.75rem] md:px-6 md:py-12 md:pl-6" data-chat-empty-state>
+                <header class="flex min-h-[4.75rem] items-center border-b border-slate-200 bg-white px-5 py-2" data-chat-empty-header>
+                    <span class="flex h-10 w-0 shrink-0 overflow-hidden opacity-0 transition-[width,margin-right,opacity] duration-300 ease-in-out motion-reduce:transition-none" data-chat-header-sidebar-slot aria-hidden="true">
+                        <button
+                            type="button"
+                            class="inline-flex h-10 w-10 shrink-0 cursor-pointer items-center justify-center rounded-2xl border border-slate-200 text-slate-500 transition hover:bg-slate-100 hover:text-brand-primary"
+                            aria-label="Abrir conversaciones"
+                            title="Abrir conversaciones"
+                            aria-expanded="false"
+                            data-chat-mobile-sidebar-toggle
+                        >
+                            <span class="contents" data-chat-mobile-sidebar-icon>
+                                <x-heroicon-o-bars-3 class="block h-5 w-5 shrink-0" data-chat-sidebar-open-icon />
+                                <x-heroicon-o-x-mark class="hidden h-5 w-5 shrink-0" data-chat-sidebar-close-icon />
+                            </span>
+                        </button>
+                    </span>
+                </header>
+                <div class="flex min-w-0 w-full max-w-full flex-1 items-center justify-center overflow-x-hidden px-4 py-10 sm:px-10 sm:py-12 md:px-6 md:py-12" data-chat-empty-state>
                     <div class="flex w-full min-w-0 max-w-full flex-col items-center text-center">
                         <div class="relative h-44 w-52 sm:h-60 sm:w-72" aria-hidden="true">
                             <svg xmlns="http://www.w3.org/2000/svg" class="absolute left-1 top-1 h-12 w-16 rotate-[-12deg] text-brand-secondary/35 sm:left-2 sm:top-2 sm:h-16 sm:w-20" viewBox="0 0 80 64" fill="none">
@@ -1213,7 +1240,10 @@
                 const groupModalAvatar = document.querySelector('[data-chat-group-modal-avatar]');
                 const mobileSidebarBackdrop = document.querySelector('[data-chat-mobile-sidebar-backdrop]');
                 const mobileSidebarToggleButtons = Array.from(document.querySelectorAll('[data-chat-mobile-sidebar-toggle]'));
+                const headerSidebarSlots = Array.from(document.querySelectorAll('[data-chat-header-sidebar-slot]'));
                 const mobileSidebarIcons = Array.from(document.querySelectorAll('[data-chat-mobile-sidebar-icon]'));
+                const sidebarOpenIcons = Array.from(document.querySelectorAll('[data-chat-sidebar-open-icon]'));
+                const sidebarCloseIcons = Array.from(document.querySelectorAll('[data-chat-sidebar-close-icon]'));
                 const sidebarExpandedShell = document.querySelector('[data-chat-sidebar-expanded-shell]');
                 const sidebarCollapsedShell = document.querySelector('[data-chat-sidebar-collapsed-shell]');
                 const sidebarCollapseButton = document.querySelector('[data-chat-sidebar-collapse-button]');
@@ -1849,15 +1879,21 @@
 
                 const setSidebarCollapsed = (collapsed) => {
                     sidebarCollapsed = Boolean(collapsed);
+                    sidebarExpandedShell.style.width = '21rem';
+                    sidebarExpandedShell.style.minWidth = '21rem';
 
                     if (sidebarCollapsed) {
-                        sidebar.style.width = '4.75rem';
-                        sidebar.style.minWidth = '4.75rem';
-                        sidebar.style.maxWidth = '4.75rem';
+                        sidebar.style.width = '0';
+                        sidebar.style.minWidth = '0';
+                        sidebar.style.maxWidth = '0';
+                        sidebar.style.borderRightWidth = '0';
+                        sidebar.style.boxShadow = 'none';
                     } else {
                         sidebar.style.removeProperty('width');
                         sidebar.style.removeProperty('min-width');
                         sidebar.style.removeProperty('max-width');
+                        sidebar.style.removeProperty('border-right-width');
+                        sidebar.style.removeProperty('box-shadow');
                     }
 
                     sidebarExpandedShell.classList.toggle('opacity-0', sidebarCollapsed);
@@ -1876,13 +1912,60 @@
                     sidebarCollapsedShell.classList.toggle('scale-95', !sidebarCollapsed);
                     sidebarCollapsedShell.classList.toggle('pointer-events-none', !sidebarCollapsed);
                     sidebarCollapseButton.classList.toggle('hidden', sidebarCollapsed);
+                    sidebarCollapseButton.style.display = sidebarCollapsed ? 'none' : '';
+                    sidebarCollapseButton.setAttribute('tabindex', sidebarCollapsed ? '-1' : '0');
+                    sidebarCollapseButton.setAttribute('aria-hidden', sidebarCollapsed ? 'true' : 'false');
                     sidebarExpandButton.classList.toggle('hidden', !sidebarCollapsed);
+                    sidebarExpandButton.style.display = 'none';
                     sidebarExpandedShell.setAttribute('aria-hidden', sidebarCollapsed ? 'true' : 'false');
                     sidebarCollapsedShell.setAttribute('aria-hidden', sidebarCollapsed ? 'false' : 'true');
+                    sidebarExpandedShell.toggleAttribute('inert', sidebarCollapsed);
+                    sidebarCollapsedShell.setAttribute('inert', '');
                     sidebarCollapseButton.setAttribute('aria-expanded', sidebarCollapsed ? 'false' : 'true');
                     sidebarExpandButton.setAttribute('aria-expanded', sidebarCollapsed ? 'true' : 'false');
+                    syncHeaderSidebarControls();
                 };
                 window.chatSetSidebarCollapsed = setSidebarCollapsed;
+
+                const syncHeaderSidebarControls = () => {
+                    const isDesktop = window.matchMedia('(min-width: 768px)').matches;
+                    const isPanelOpen = isDesktop ? !sidebarCollapsed : mobileSidebarOpen;
+
+                    mobileSidebarToggleButtons.forEach((button) => {
+                        const label = isPanelOpen ? 'Cerrar conversaciones' : 'Abrir conversaciones';
+                        button.setAttribute('aria-label', label);
+                        button.setAttribute('title', label);
+                        button.setAttribute('aria-expanded', isPanelOpen ? 'true' : 'false');
+
+                        if (isDesktop) {
+                            const isHeaderControlVisible = sidebarCollapsed;
+                            button.style.removeProperty('display');
+                            button.setAttribute('tabindex', isHeaderControlVisible ? '0' : '-1');
+                            button.setAttribute('aria-hidden', isHeaderControlVisible ? 'false' : 'true');
+                            button.toggleAttribute('inert', !isHeaderControlVisible);
+                        } else {
+                            button.style.removeProperty('display');
+                            button.removeAttribute('tabindex');
+                            button.setAttribute('aria-hidden', 'false');
+                            button.removeAttribute('inert');
+                        }
+                    });
+                    headerSidebarSlots.forEach((slot) => {
+                        const isHeaderControlVisible = !isDesktop || sidebarCollapsed;
+                        slot.style.width = isHeaderControlVisible ? '2.5rem' : '0';
+                        slot.style.marginRight = isHeaderControlVisible ? '0.75rem' : '0';
+                        slot.style.opacity = isHeaderControlVisible ? '1' : '0';
+                        slot.style.pointerEvents = isHeaderControlVisible ? 'auto' : 'none';
+                        slot.setAttribute('aria-hidden', isHeaderControlVisible ? 'false' : 'true');
+                        slot.toggleAttribute('inert', !isHeaderControlVisible);
+                    });
+                    sidebarExpandButton.classList.add('hidden');
+                    sidebarExpandButton.style.display = 'none';
+                    sidebarExpandButton.setAttribute('tabindex', '-1');
+                    sidebarExpandButton.setAttribute('aria-hidden', 'true');
+                    sidebarOpenIcons.forEach((icon) => icon.classList.toggle('hidden', isPanelOpen));
+                    sidebarCloseIcons.forEach((icon) => icon.classList.toggle('hidden', !isPanelOpen));
+                };
 
                 const setMobileSidebarOpen = (open) => {
                     if (!mobileSidebarBackdrop || !mobileSidebarIcons.length) {
@@ -1893,9 +1976,11 @@
 
                     if (window.matchMedia('(max-width: 767px)').matches) {
                         sidebarCollapsed = false;
-                        sidebar.style.width = mobileSidebarOpen ? 'min(20rem, 85vw)' : '4.75rem';
-                        sidebar.style.minWidth = mobileSidebarOpen ? 'min(20rem, 85vw)' : '4.75rem';
-                        sidebar.style.maxWidth = mobileSidebarOpen ? '85vw' : '4.75rem';
+                        sidebarExpandedShell.style.width = 'min(20rem, 85vw)';
+                        sidebarExpandedShell.style.minWidth = 'min(20rem, 85vw)';
+                        sidebar.style.width = mobileSidebarOpen ? 'min(20rem, 85vw)' : '0';
+                        sidebar.style.minWidth = mobileSidebarOpen ? 'min(20rem, 85vw)' : '0';
+                        sidebar.style.maxWidth = mobileSidebarOpen ? '85vw' : '0';
                         sidebarExpandedShell.classList.toggle('opacity-100', mobileSidebarOpen);
                         sidebarExpandedShell.classList.toggle('translate-x-0', mobileSidebarOpen);
                         sidebarExpandedShell.classList.toggle('pointer-events-auto', mobileSidebarOpen);
@@ -1911,9 +1996,17 @@
                         sidebarCollapsedShell.classList.toggle('scale-95', mobileSidebarOpen);
                         sidebarCollapsedShell.classList.toggle('pointer-events-none', mobileSidebarOpen);
                         sidebarCollapseButton.classList.toggle('hidden', !mobileSidebarOpen);
-                        sidebarExpandButton.classList.toggle('hidden', mobileSidebarOpen);
+                        sidebarCollapseButton.style.display = mobileSidebarOpen ? '' : 'none';
+                        sidebarCollapseButton.setAttribute('tabindex', mobileSidebarOpen ? '0' : '-1');
+                        sidebarCollapseButton.setAttribute('aria-hidden', mobileSidebarOpen ? 'false' : 'true');
+                        sidebarExpandButton.classList.add('hidden');
+                        sidebarExpandButton.style.display = 'none';
+                        sidebarExpandButton.setAttribute('tabindex', '-1');
+                        sidebarExpandButton.setAttribute('aria-hidden', 'true');
                         sidebarExpandedShell.setAttribute('aria-hidden', mobileSidebarOpen ? 'false' : 'true');
                         sidebarCollapsedShell.setAttribute('aria-hidden', mobileSidebarOpen ? 'true' : 'false');
+                        sidebarExpandedShell.toggleAttribute('inert', !mobileSidebarOpen);
+                        sidebarCollapsedShell.setAttribute('inert', '');
                         sidebar.classList.remove('-translate-x-full');
                         sidebar.classList.add('translate-x-0', 'pointer-events-auto');
                         sidebar.classList.remove('pointer-events-none');
@@ -1931,8 +2024,9 @@
                     mobileSidebarToggleButtons.forEach((button) => {
                         button.setAttribute('aria-expanded', mobileSidebarOpen ? 'true' : 'false');
                     });
+                    syncHeaderSidebarControls();
                     mobileSidebarIcons.forEach((icon) => {
-                        icon.classList.toggle('rotate-180', mobileSidebarOpen);
+                        icon.classList.remove('rotate-180');
                     });
                     sidebarExpandButton.setAttribute('aria-expanded', mobileSidebarOpen ? 'true' : 'false');
                     sidebarCollapseButton.setAttribute('aria-expanded', mobileSidebarOpen ? 'true' : 'false');
@@ -4171,7 +4265,11 @@
 
                 mobileSidebarToggleButtons.forEach((button) => {
                     button.addEventListener('click', () => {
-                        mobileSidebarOpen ? closeChatSidebar() : openChatSidebar();
+                        if (window.matchMedia('(max-width: 767px)').matches) {
+                            mobileSidebarOpen ? closeChatSidebar() : openChatSidebar();
+                        } else {
+                            setSidebarCollapsed(!sidebarCollapsed);
+                        }
                     });
                 });
 
@@ -4197,6 +4295,9 @@
                     if (window.matchMedia('(min-width: 768px)').matches) {
                         closeChatSidebar();
                         setSidebarCollapsed(sidebarCollapsed);
+                    } else {
+                        setMobileSidebarOpen(false);
+                    mobileSidebarToggleButtons.forEach((button) => button.classList.remove('hidden', 'md:hidden'));
                     }
                 });
 
