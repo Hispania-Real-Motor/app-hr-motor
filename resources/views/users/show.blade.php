@@ -161,21 +161,50 @@
             </div>
 
             <section class="mt-8 rounded-3xl border border-brand-secondary/10 bg-slate-50 p-6">
+                @php
+                    $principalDealership = $user->assignedDealership;
+                    $secondaryDealerships = $user->secondaryDealerships
+                        ->reject(fn ($dealership) => $principalDealership && $dealership->is($principalDealership))
+                        ->unique('id')
+                        ->values();
+                    $profileDealershipCount = ($principalDealership ? 1 : 0) + $secondaryDealerships->count();
+                @endphp
+
                 <h2 class="text-lg font-semibold text-brand-secondary">Información general</h2>
 
                 <dl class="mt-5 grid gap-5 text-sm md:grid-cols-3">
-                    @if ($user->resolved_dealership_name)
+                    @if ($profileDealershipCount > 1)
+                        <div>
+                            <dt class="text-brand-secondary/60">Delegaciones</dt>
+                            <dd class="mt-2 space-y-3">
+                                @if ($principalDealership)
+                                    <div class="flex flex-wrap items-center gap-2">
+                                        <a href="{{ route('dealerships.show', $principalDealership) }}"
+                                            class="font-semibold text-brand-secondary transition hover:text-brand-primary">
+                                            {{ $principalDealership->name }}
+                                        </a>
+                                        <span class="inline-flex rounded-full bg-brand-primary/10 px-2.5 py-1 text-[0.65rem] font-semibold uppercase tracking-wide text-brand-primary">Principal</span>
+                                    </div>
+                                @endif
+
+                                @foreach ($secondaryDealerships as $secondaryDealership)
+                                    <div>
+                                        <a href="{{ route('dealerships.show', $secondaryDealership) }}"
+                                            class="font-semibold text-brand-secondary transition hover:text-brand-primary">
+                                            {{ $secondaryDealership->name }}
+                                        </a>
+                                    </div>
+                                @endforeach
+                            </dd>
+                        </div>
+                    @elseif ($principalDealership)
                         <div>
                             <dt class="text-brand-secondary/60">Delegación</dt>
                             <dd class="mt-2">
-                                @if ($user->assignedDealership)
-                                    <a href="{{ route('dealerships.show', $user->assignedDealership) }}"
-                                        class="font-semibold text-brand-secondary transition hover:text-brand-primary">
-                                        {{ $user->resolved_dealership_name }}
-                                    </a>
-                                @else
-                                    <span class="font-semibold text-brand-secondary">{{ $user->resolved_dealership_name }}</span>
-                                @endif
+                                <a href="{{ route('dealerships.show', $principalDealership) }}"
+                                    class="font-semibold text-brand-secondary transition hover:text-brand-primary">
+                                    {{ $principalDealership->name }}
+                                </a>
                             </dd>
                         </div>
                     @endif

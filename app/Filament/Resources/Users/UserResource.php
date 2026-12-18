@@ -3,6 +3,7 @@
 namespace App\Filament\Resources\Users;
 
 use App\Models\User;
+use App\Support\UserCreationRules;
 use App\Models\Dealership;
 use App\Rules\UserEnreachExtensionRule;
 use App\Services\UserDeactivationService;
@@ -12,6 +13,7 @@ use Filament\Actions\CreateAction;
 use Filament\Actions\Action;
 use Filament\Actions\DeleteAction;
 use Filament\Forms\Components\DatePicker;
+use Filament\Forms\Components\Hidden;
 use Filament\Forms\Components\TimePicker;
 use Filament\Forms\Components\Select;
 use Filament\Forms\Components\TextInput;
@@ -119,6 +121,15 @@ class UserResource extends Resource
         ];
 
         return $schema->components([
+            Hidden::make('salesforce_id_required')
+                ->default(false)
+                ->dehydrated(false)
+                ->afterStateHydrated(function (Set $set, ?User $record): void {
+                    $set('salesforce_id_required', UserCreationRules::requiresSalesforceUserId(
+                        $record?->role,
+                        $record?->functionalRoleKeys() ?? [],
+                    ));
+                }),
             TextInput::make('name')
                 ->label('Nombre')
                 ->required()
@@ -127,7 +138,12 @@ class UserResource extends Resource
                 ->label('Correo')
                 ->email()
                 ->required()
-                ->maxLength(255),
+                ->autocomplete('off')
+                ->maxLength(255)
+                ->unique(ignoreRecord: true)
+                ->validationMessages([
+                    'unique' => 'Este correo ya está en uso',
+                ]),
             DatePicker::make('company_entry_date')
                 ->label('Día que entró en la empresa')
                 ->required(),
@@ -154,6 +170,13 @@ class UserResource extends Resource
                     ? User::baseRoleLabels()
                     : [User::ROLE_USER => User::baseRoleLabels()[User::ROLE_USER]])
                 ->required()
+                ->live()
+                ->afterStateUpdated(function (Set $set, Get $get, ?string $state): void {
+                    $set('salesforce_id_required', UserCreationRules::requiresSalesforceUserId(
+                        $state,
+                        (array) $get('extra_roles'),
+                    ));
+                })
                 ->searchable(),
             Select::make('extra_roles')
                 ->label('Roles funcionales')
@@ -163,25 +186,21 @@ class UserResource extends Resource
                 ->maxItems(2)
                 ->searchable()
                 ->live()
+                ->reactive()
                 ->afterStateHydrated(function ($component, ?User $record): void {
                     $component->state($record?->functionalRoleKeys() ?? []);
                 })
-                ->afterStateUpdated(function (Set $set, ?array $state) use ($itScheduleFields): void {
-                    $set('extra_role', $state[0] ?? null);
+                ->afterStateUpdated(function (Set $set, Get $get, ?array $state) use ($itScheduleFields): void {
+                    $set('salesforce_id_required', UserCreationRules::requiresSalesforceUserId(
+                        $get('role'),
+                        $state ?? [],
+                    ));
+
                     if (! in_array(User::ROLE_INFORMATION_TECHNOLOGY, $state ?? [], true)) {
                         foreach ($itScheduleFields as $field) {
                             $set($field, null);
                         }
                     }
-                }),
-            TextInput::make('extra_role')
-                ->extraAttributes(['class' => 'hidden'])
-                ->required(fn (Get $get, ?User $record): bool => $record === null && (array) $get('extra_roles') === [])
-                ->afterStateHydrated(function ($component, ?User $record): void {
-                    $component->state($record?->functionalRoleKeys()[0] ?? null);
-                })
-                ->afterStateUpdated(function (Set $set, mixed $state): void {
-                    $set('extra_roles', filled($state) ? [(string) $state] : []);
                 }),
             TextInput::make('new_password')
                 ->label('Nueva contraseña')
@@ -213,7 +232,8 @@ class UserResource extends Resource
             TextInput::make('salesforce_user_id')
                 ->label('ID Salesforce')
                 ->maxLength(255)
-                ->required(fn (Get $get): bool => array_intersect((array) $get('extra_roles'), [User::ROLE_COMMERCIAL, User::ROLE_STORE_MANAGER, User::ROLE_AREA_MANAGER, User::ROLE_HR_NEWCARS]) !== [])
+                ->required(fn (Get $get): bool => (bool) $get('salesforce_id_required'))
+                ->markAsRequired(fn (Get $get): bool => (bool) $get('salesforce_id_required'))
                 ->unique(ignoreRecord: true),
             Section::make('Horario IT')
                 ->description('Los sábados y domingos no llevan horario.')
