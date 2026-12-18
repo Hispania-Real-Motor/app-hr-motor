@@ -8,14 +8,14 @@ use Illuminate\Validation\Rule;
 
 final class UserCreationRules
 {
-    public static function for(?string $baseRole, ?string $extraRole, ?array $allowedBaseRoles = null): array
+    public static function for(?string $baseRole, ?string $extraRole, ?array $allowedBaseRoles = null, ?array $extraRoles = null): array
     {
-        $ranked = $baseRole === User::ROLE_USER && in_array($extraRole, [
-            User::ROLE_COMMERCIAL,
-            User::ROLE_STORE_MANAGER,
-            User::ROLE_AREA_MANAGER,
-            User::ROLE_HR_NEWCARS,
-        ], true);
+        $roles = collect([$extraRole, ...($extraRoles ?? [])])
+            ->filter(fn (mixed $role): bool => is_string($role) && filled($role))
+            ->unique()
+            ->values()
+            ->all();
+        $ranked = self::requiresSalesforceUserId($baseRole, $roles);
         $it = $extraRole === User::ROLE_INFORMATION_TECHNOLOGY;
 
         return [
@@ -34,6 +34,20 @@ final class UserCreationRules
             'salesforce_user_id' => [Rule::requiredIf($ranked), 'nullable', 'string', 'max:255', 'unique:users,salesforce_user_id'],
             ...self::scheduleRules($it),
         ];
+    }
+
+    public static function requiresSalesforceUserId(?string $baseRole, array|string|null $roles): bool
+    {
+        $roles = is_array($roles) ? $roles : [$roles];
+
+        return $baseRole === User::ROLE_USER
+            && array_intersect($roles, [
+                User::ROLE_COMMERCIAL,
+                User::ROLE_STORE_MANAGER,
+                User::ROLE_AREA_MANAGER,
+                User::ROLE_HR_NEWCARS,
+                User::ROLE_CALL_CENTER,
+            ]) !== [];
     }
 
     public static function functionalRoleRules(): array

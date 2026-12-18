@@ -113,6 +113,8 @@ class UserController extends Controller
 
     public function show(User $user)
     {
+        $user->loadMissing(['assignedDealership', 'secondaryDealerships']);
+
         return view('users.show', [
             'user' => $user,
             'rankingPositions' => $this->buildRankingPositions($user),
@@ -169,7 +171,7 @@ class UserController extends Controller
         $submittedBaseRole = $this->resolveSubmittedBaseRole($request, $authUser);
         $submittedFunctionalRoles = $this->resolveSubmittedFunctionalRoles($request);
         $submittedExtraRole = $submittedFunctionalRoles[0] ?? null;
-        $validated = $request->validate(UserCreationRules::for($submittedBaseRole, $submittedExtraRole, $allowedBaseRoles));
+        $validated = $request->validate(UserCreationRules::for($submittedBaseRole, $submittedExtraRole, $allowedBaseRoles, $submittedFunctionalRoles));
         $request->validate(['extra_roles.*' => UserCreationRules::functionalRoleItemRules()]);
         $secondaryDealershipIds = $this->resolveSubmittedSecondaryDealershipIds($request, $validated['dealership_id'] ?? null);
 
@@ -446,9 +448,9 @@ class UserController extends Controller
         $user->it_thursday_end = $isItUser ? $validated['it_thursday_end'] : null;
         $user->it_friday_start = $isItUser ? $validated['it_friday_start'] : null;
         $user->it_friday_end = $isItUser ? $validated['it_friday_end'] : null;
-        $user->salesforce_user_id = $this->isRankedCommercialRole($user->role, $submittedFunctionalRoles)
-            ? $validated['salesforce_user_id']
-            : null;
+        // Keep an existing Salesforce identifier when roles change. The
+        // validator still requires it whenever the resulting roles need it.
+        $user->salesforce_user_id = $validated['salesforce_user_id'] ?? null;
         $user->dealership = $dealership?->name;
         $user->dealership_id = $dealership?->id;
 
@@ -761,13 +763,7 @@ class UserController extends Controller
     {
         $roles = is_array($extraRole) ? $extraRole : [$extraRole];
 
-        return $baseRole === User::ROLE_USER
-            && array_intersect($roles, [
-                User::ROLE_COMMERCIAL,
-                User::ROLE_STORE_MANAGER,
-                User::ROLE_AREA_MANAGER,
-                User::ROLE_HR_NEWCARS,
-            ]) !== [];
+        return UserCreationRules::requiresSalesforceUserId($baseRole, $roles);
     }
 
     protected function resolveSubmittedBaseRole(Request $request, User $authUser): string

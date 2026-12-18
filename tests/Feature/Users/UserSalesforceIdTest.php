@@ -97,6 +97,63 @@ class UserSalesforceIdTest extends TestCase
             ->assertSessionHasErrors('salesforce_user_id');
     }
 
+    public function test_call_center_requires_salesforce_id_when_alone_or_second_role(): void
+    {
+        $admin = User::factory()->create(['role' => 'admin']);
+
+        foreach ([
+            ['email' => 'call-center-http-alone@example.com', 'roles' => [User::ROLE_CALL_CENTER]],
+            ['email' => 'call-center-http-second@example.com', 'roles' => [User::ROLE_MARKETING, User::ROLE_CALL_CENTER]],
+        ] as $case) {
+            $response = $this->from(route('users.create'))->actingAs($admin)->post(route('users.store'), $this->baseUserPayload([
+                'name' => 'Call Center',
+                'email' => $case['email'],
+                'role' => User::ROLE_USER,
+                'extra_roles' => $case['roles'],
+                'salesforce_user_id' => '',
+            ]));
+
+            $response
+                ->assertRedirect(route('users.create'))
+                ->assertSessionHasErrors('salesforce_user_id');
+        }
+    }
+
+    public function test_call_center_edit_requires_id_and_preserves_it_when_roles_change(): void
+    {
+        $admin = User::factory()->create(['role' => 'admin']);
+        $user = User::factory()->create([
+            'role' => User::ROLE_USER,
+            'extra_role' => User::ROLE_MARKETING,
+            'salesforce_user_id' => 'SF-HTTP-CALL-CENTER-001',
+        ]);
+        $user->functionalRoles()->create(['role_key' => User::ROLE_MARKETING]);
+
+        $missingId = $this->from(route('users.edit', $user))->actingAs($admin)->put(route('users.update', $user), $this->baseUserPayload([
+            'name' => $user->name,
+            'email' => $user->email,
+            'role' => User::ROLE_USER,
+            'extra_roles' => [User::ROLE_MARKETING, User::ROLE_CALL_CENTER],
+            'salesforce_user_id' => '',
+            'password' => '',
+            'password_confirmation' => '',
+        ]));
+        $missingId->assertRedirect(route('users.edit', $user))->assertSessionHasErrors('salesforce_user_id');
+
+        $saved = $this->actingAs($admin)->put(route('users.update', $user), $this->baseUserPayload([
+            'name' => $user->name,
+            'email' => $user->email,
+            'role' => User::ROLE_USER,
+            'extra_roles' => [User::ROLE_CALL_CENTER],
+            'salesforce_user_id' => 'SF-HTTP-CALL-CENTER-001',
+            'password' => '',
+            'password_confirmation' => '',
+        ]));
+        $saved->assertRedirect(route('users.index'));
+
+        $this->assertSame('SF-HTTP-CALL-CENTER-001', $user->fresh()->salesforce_user_id);
+    }
+
     public function test_commercial_user_requires_salesforce_id_when_updated(): void
     {
         $admin = User::factory()->create([
@@ -188,7 +245,7 @@ class UserSalesforceIdTest extends TestCase
         $this->assertNull($user->dealership_id);
     }
 
-    public function test_salesforce_id_is_cleared_when_user_stops_being_commercial(): void
+    public function test_salesforce_id_is_preserved_when_user_stops_being_commercial(): void
     {
         $admin = User::factory()->create([
             'role' => 'admin',
@@ -207,6 +264,7 @@ class UserSalesforceIdTest extends TestCase
             'name' => $user->name,
             'email' => $user->email,
             'role' => 'gestor',
+            'salesforce_user_id' => 'SF-USER-002',
             'password' => '',
             'password_confirmation' => '',
         ]));
@@ -216,7 +274,7 @@ class UserSalesforceIdTest extends TestCase
         $user->refresh();
 
         $this->assertSame('gestor', $user->role);
-        $this->assertNull($user->salesforce_user_id);
+        $this->assertSame('SF-USER-002', $user->salesforce_user_id);
         $this->assertNull($user->dealership);
         $this->assertNull($user->dealership_id);
     }

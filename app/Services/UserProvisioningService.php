@@ -4,6 +4,7 @@ namespace App\Services;
 
 use App\Models\Dealership;
 use App\Models\User;
+use App\Support\UserCreationRules;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Str;
@@ -46,9 +47,7 @@ class UserProvisioningService
         }
         $extraRole = $functionalRoles[0] ?? null;
         $isIt = in_array(User::ROLE_INFORMATION_TECHNOLOGY, $functionalRoles, true);
-        $isRanked = $data['role'] === User::ROLE_USER && array_intersect($functionalRoles, [
-            User::ROLE_COMMERCIAL, User::ROLE_STORE_MANAGER, User::ROLE_AREA_MANAGER, User::ROLE_HR_NEWCARS,
-        ]) !== [];
+        $isRanked = UserCreationRules::requiresSalesforceUserId($data['role'], $functionalRoles);
         $schedule = [];
         foreach (['monday', 'tuesday', 'wednesday', 'thursday', 'friday'] as $day) {
             foreach (['start', 'end'] as $part) {

@@ -98,14 +98,14 @@ class AgendaController extends Controller
                 'dealership',
                 'dealership_id',
             ])
-            ->with('functionalRoles')
+            ->with(['functionalRoles', 'assignedDealership'])
             ->get()
             ->map(function (User $user): array {
                 $extraRoleLabel = collect($user->functionalRoleLabels())->implode(' · ');
 
                 $subtitle = collect([
                     $extraRoleLabel,
-                    $user->resolved_dealership_name,
+                    $user->assignedDealership?->name,
                 ])
                     ->filter()
                     ->join(' · ');

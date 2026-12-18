@@ -48,4 +48,27 @@ class AgendaTest extends TestCase
             ->assertDontSee('Telefono')
             ->assertDontSee('Extension Enreach');
     }
+
+    public function test_agenda_uses_only_the_primary_dealership_for_a_multi_dealership_user(): void
+    {
+        $admin = User::factory()->create(['role' => User::ROLE_ADMIN]);
+        $principal = Dealership::factory()->create(['name' => 'Agenda Principal']);
+        $secondaryOne = Dealership::factory()->create(['name' => 'Agenda Secundaria Uno']);
+        $secondaryTwo = Dealership::factory()->create(['name' => 'Agenda Secundaria Dos']);
+        $user = User::factory()->create([
+            'name' => 'Usuario Agenda Principal',
+            'dealership' => $principal->name,
+            'dealership_id' => $principal->id,
+        ]);
+        $user->secondaryDealerships()->sync([$secondaryOne->id, $secondaryTwo->id]);
+
+        $response = $this->actingAs($admin)->get(route('agenda.index'));
+
+        $response
+            ->assertOk()
+            ->assertSee('Usuario Agenda Principal')
+            ->assertSee('Comercial · ' . $principal->name, false)
+            ->assertDontSee($secondaryOne->name)
+            ->assertDontSee($secondaryTwo->name);
+    }
 }

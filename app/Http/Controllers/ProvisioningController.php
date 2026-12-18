@@ -39,7 +39,7 @@ class ProvisioningController extends Controller
             ->filter(fn (mixed $role): bool => is_string($role) && filled($role))
             ->unique()->take(2)->values()->all();
         $extraRole = $functionalRoles[0] ?? null;
-        $validated = $request->merge(['role' => $baseRole])->validate(UserCreationRules::for($baseRole, $extraRole));
+        $validated = $request->merge(['role' => $baseRole])->validate(UserCreationRules::for($baseRole, $extraRole, null, $functionalRoles));
         $request->validate(['extra_roles.*' => UserCreationRules::functionalRoleItemRules()]);
         $validated['extra_roles'] = $functionalRoles;
         $validated['extra_role'] = $extraRole;
