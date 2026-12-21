@@ -111,6 +111,10 @@ Route::middleware('auth')->group(function () {
     Route::post('/chat/conversations/{conversation}/mensajes', [CompanyChatController::class, 'storeMessage'])
         ->whereNumber('conversation')
         ->name('chat.beta.messages.store');
+    Route::post('/chat/conversations/{conversation}/mensajes/{message}/reacciones', [CompanyChatController::class, 'toggleReaction'])
+        ->whereNumber('conversation')
+        ->whereNumber('message')
+        ->name('chat.beta.messages.reactions.toggle');
     Route::patch('/chat/conversations/{conversation}/mensajes/{message}', [CompanyChatController::class, 'updateMessage'])
         ->whereNumber('conversation')
         ->whereNumber('message')

@@ -121,6 +121,44 @@ class CompanyChatTest extends TestCase
         ]);
     }
 
+    public function test_chat_reactions_toggle_replace_and_return_grouped_participant_payload(): void
+    {
+        $sender = User::factory()->create(['name' => 'Emisor Reacciones']);
+        $recipient = User::factory()->create(['name' => 'Receptor Reacciones']);
+        $this->acceptChatPolicy($sender);
+
+        $conversation = CompanyChatConversation::query()->create([
+            'user_one_id' => min($sender->id, $recipient->id),
+            'user_two_id' => max($sender->id, $recipient->id),
+        ]);
+        $message = CompanyChatMessage::query()->create([
+            'company_chat_conversation_id' => $conversation->id,
+            'sender_id' => $recipient->id,
+            'body' => 'Mensaje reaccionable',
+        ]);
+        $route = route('chat.beta.messages.reactions.toggle', [$conversation, $message]);
+
+        $this->actingAs($sender)->postJson($route, ['emoji' => '👍'])
+            ->assertOk()
+            ->assertJsonPath('reactions.items.0.emoji', '👍')
+            ->assertJsonPath('reactions.items.0.user_name', 'Emisor Reacciones');
+        $this->assertDatabaseHas('company_chat_message_reactions', [
+            'company_chat_message_id' => $message->id,
+            'user_id' => $sender->id,
+            'emoji' => '👍',
+        ]);
+
+        $this->actingAs($sender)->postJson($route, ['emoji' => '🫠'])
+            ->assertOk()
+            ->assertJsonPath('reactions.items.0.emoji', '🫠');
+        $this->assertDatabaseMissing('company_chat_message_reactions', ['emoji' => '👍']);
+
+        $this->actingAs($sender)->postJson($route, ['emoji' => '🫠'])
+            ->assertOk()
+            ->assertJsonPath('reactions.items', []);
+        $this->assertDatabaseMissing('company_chat_message_reactions', ['company_chat_message_id' => $message->id]);
+    }
+
     public function test_reply_references_do_not_leak_into_normal_messages(): void
     {
         $sender = User::factory()->create(['name' => 'Emisor Respuestas']);

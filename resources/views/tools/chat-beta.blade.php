@@ -49,6 +49,22 @@
                 'preview' => $replyTo->preview_text,
             ];
         };
+        $reactionsForMessage = static function ($message, $authUser): array {
+            $items = collect($message?->reactions ?? [])->map(static fn ($reaction): array => [
+                'emoji' => (string) $reaction->emoji,
+                'user_id' => (int) $reaction->user_id,
+                'user_name' => $reaction->user?->name ?? 'Usuario',
+            ])->values();
+            $distinct = $items->pluck('emoji')->unique()->values();
+
+            return [
+                'items' => $items->all(),
+                'preview' => $distinct->take(4)->all(),
+                'hidden_count' => max(0, $distinct->count() - 4),
+                'distinct_count' => $distinct->count(),
+                'selected_emoji' => data_get($items->firstWhere('user_id', $authUser->id), 'emoji'),
+            ];
+        };
     @endphp
     <script>
         window.chatInitialConversationIsGroup = @js($selectedConversationIsGroup);
@@ -629,6 +645,7 @@
                     data-chat-store-url-template="{{ route('chat.beta.messages.store', ['conversation' => '__CONVERSATION_ID__']) }}"
                     data-chat-message-update-url-template="{{ route('chat.beta.messages.update', ['conversation' => '__CONVERSATION_ID__', 'message' => '__MESSAGE_ID__']) }}"
                     data-chat-message-destroy-url-template="{{ route('chat.beta.messages.destroy', ['conversation' => '__CONVERSATION_ID__', 'message' => '__MESSAGE_ID__']) }}"
+                    data-chat-message-reaction-url-template="{{ route('chat.beta.messages.reactions.toggle', ['conversation' => '__CONVERSATION_ID__', 'message' => '__MESSAGE_ID__']) }}"
                     data-poll-url="{{ route('chat.beta.messages.index', $selectedConversation) }}"
                     data-conversation-id="{{ $selectedConversation->id }}"
                     data-chat-messages-page-size="{{ $chatMessagesPageSize }}"
@@ -704,6 +721,7 @@
                                     }
                                     $messageAttachments = collect($message->attachments ?? []);
                                     $replyPreview = $replyPreviewForMessage($message);
+                                    $reactionSummary = $reactionsForMessage($message, $authUser);
                                     $isDeleted = $message->deleted_at !== null;
                                     $isEdited = $message->edited_at !== null && ! $isDeleted;
                                     $showSenderName = $selectedConversationIsGroup
@@ -736,7 +754,7 @@
                                                 <span data-message-time @if (! $showTime) class="hidden" @endif>{{ $currentTimeLabel }}</span>
                                             </div>
                                         @else
-                                            <div class="group relative min-w-[5rem] max-w-full overflow-x-hidden rounded-[1.1rem] px-3 py-2 shadow-sm transition {{ $isDeleted ? 'border border-dashed border-slate-300 bg-slate-100 text-slate-500' : ($isMine ? 'bg-[#d9fdd3] pb-1.5 px-3 text-slate-800 hover:shadow-md' : 'border border-slate-200 bg-white pb-1.5 px-3 text-brand-secondary') }} {{ (! $isDeleted && ! $isMine && (bool) ($message->mentions_auth_user ?? false)) ? 'ring-2 ring-sky-300 bg-sky-50/80 shadow-md' : '' }}" data-chat-message-bubble>
+                                            <div class="group relative min-w-[5rem] max-w-full overflow-visible rounded-[1.1rem] px-3 py-2 {{ $reactionSummary['items'] !== [] ? 'mb-5' : '' }} shadow-sm transition {{ $isDeleted ? 'border border-dashed border-slate-300 bg-slate-100 text-slate-500' : ($isMine ? 'bg-[#d9fdd3] pb-1.5 px-3 text-slate-800 hover:shadow-md' : 'border border-slate-200 bg-white pb-1.5 px-3 text-brand-secondary') }} {{ (! $isDeleted && ! $isMine && (bool) ($message->mentions_auth_user ?? false)) ? 'ring-2 ring-sky-300 bg-sky-50/80 shadow-md' : '' }}" data-chat-message-bubble>
                                                 @if ($replyPreview && ($replyPreview['id'] || $message->reply_to_message_id))
                                                     @if ($replyPreview['available'])
                                                         <button type="button" class="mb-2 block w-full min-w-0 cursor-pointer rounded-xl border-l-2 border-brand-primary/50 bg-black/5 px-3 py-2 text-left transition hover:bg-brand-primary/[0.08] focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-primary/40" data-chat-reply-reference data-chat-reply-target-id="{{ $replyPreview['id'] }}" aria-label="Ir al mensaje original">
@@ -857,6 +875,16 @@
                                                 @endif
                                                 </span>
                                                     </div>
+                                                    @if ($reactionSummary['items'] !== [])
+                                                        <button type="button" class="absolute bottom-0 left-2 z-20 inline-flex max-w-full translate-y-[85%] cursor-pointer items-center gap-1 rounded-full border border-slate-200 bg-white/95 px-2 py-0.5 text-sm shadow-sm transition hover:bg-slate-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-primary/40" data-chat-reactions data-reactions='@json($reactionSummary['items'])' aria-label="Ver reacciones">
+                                                            @foreach ($reactionSummary['preview'] as $reactionEmoji)
+                                                                <span>{{ $reactionEmoji }}</span>
+                                                            @endforeach
+                                                            @if ($reactionSummary['hidden_count'] > 0)
+                                                                <span class="text-[11px] font-semibold text-slate-500">+{{ $reactionSummary['hidden_count'] }}</span>
+                                                            @endif
+                                                        </button>
+                                                    @endif
                                                 </div>
                                             </div>
                                             <div class="hidden mt-0.5" data-chat-message-menu-slot></div>
@@ -1263,6 +1291,8 @@
                 const summaryUrl = summaryRoot?.dataset.chatSummaryUrl;
                 const messagesUrlTemplate = wrapper?.dataset.chatMessagesUrlTemplate;
                 const storeUrlTemplate = wrapper?.dataset.chatStoreUrlTemplate;
+                const reactionUrlTemplate = wrapper?.dataset.chatMessageReactionUrlTemplate || '';
+                const reactionEmojis = @js(['👍', '👎', '👌', '🙌', '👏', '🙏', '😂', '🤣', '😅', '😍', '❤️', '🔥', '👀', '🤔', '😮', '😬', '🤦', '🤯', '🥳', '💯', '🤡', '💀', '💩', '🫠']);
                 const composerDisabled = root?.dataset.chatComposerDisabled === '1';
                 const historyLoader = document.querySelector('[data-chat-history-loader]');
                 const headerGroupShell = document.querySelector('[data-chat-header-group-shell]');
@@ -1332,6 +1362,7 @@
                 let currentMessages = [];
                 let currentMessagesFingerprint = '';
                 let activeMessageMenuId = null;
+                let activeMessageMenuView = null;
                 let editingMessageId = null;
                 let editingMessageDraft = '';
                 let pendingReply = null;
@@ -1395,7 +1426,7 @@
                 let realtimeSuppressed = false;
                 let chatRealtimeConnected = false;
                 const realtimeCurrentUserId = Number(window.chatCurrentUserId || 0);
-                currentMessages = @js($selectedConversationMessages->values()->map(function ($message, $index) use ($authUser, $selectedConversationMessages, $replyPreviewForMessage) {
+                currentMessages = @js($selectedConversationMessages->values()->map(function ($message, $index) use ($authUser, $selectedConversationMessages, $replyPreviewForMessage, $reactionsForMessage) {
                     $nextMessage = $selectedConversationMessages->get($index + 1);
                     $currentTimeLabel = $message->created_at?->translatedFormat('H:i');
                     $nextTimeLabel = $nextMessage?->created_at?->translatedFormat('H:i');
@@ -1420,6 +1451,7 @@
                         'sender_name' => $message->is_system ? null : $message->sender?->name,
                         'is_system' => (bool) $message->is_system,
                         'reply_to' => $replyPreviewForMessage($message),
+                        'reactions' => $reactionsForMessage($message, $authUser),
                         'created_at_label' => $currentTimeLabel,
                         'show_time' => $nextDateKey !== $currentDateKey || $nextTimeLabel !== $currentTimeLabel,
                     ];
@@ -1439,6 +1471,7 @@
                             reply_to_id: Number(message.reply_to?.id ?? message.reply_to_message_id ?? 0),
                             reply_to_available: Boolean(message.reply_to?.available),
                             reply_to_preview: String(message.reply_to?.preview ?? ''),
+                            reactions: Array.isArray(message.reactions?.items) ? message.reactions.items.map((reaction) => `${Number(reaction.user_id || 0)}:${String(reaction.emoji || '')}`) : [],
                         })),
                     );
                 };
@@ -1670,6 +1703,19 @@
                     queueRealtimeSidebarRefresh();
                 };
 
+                const handleRealtimeReactionEvent = (payload) => {
+                    const conversationId = Number(payload?.conversation_id || 0);
+                    const activeConversationId = Number(wrapper?.dataset.conversationId || sidebarSelectedConversationId || 0);
+                    const message = currentMessages.find((item) => Number(item.id) === Number(payload?.message_id || 0));
+
+                    if (conversationId === activeConversationId && message && payload?.reactions) {
+                        message.reactions = normalizeReactions(payload.reactions);
+                        renderMessages(currentMessages, { preserveScroll: 'exact' });
+                    }
+
+                    queueRealtimeSidebarRefresh();
+                };
+
                 const subscribeRealtimeConversation = async (conversationId) => {
                     if (!realtimeSocket || realtimeSocket.readyState !== WebSocket.OPEN || !conversationId) {
                         return;
@@ -1892,7 +1938,9 @@
                             })()
                             : payload.data;
 
-                        if (payload.event === 'chat.message.created' || payload.event === 'chat.conversation.read') {
+                        if (payload.event === 'chat.message.reactions.changed') {
+                            handleRealtimeReactionEvent(eventData);
+                        } else if (payload.event === 'chat.message.created' || payload.event === 'chat.conversation.read') {
                             handleRealtimeChatEvent(eventData);
                         }
                     });
@@ -2474,6 +2522,10 @@
                         .replace('__MESSAGE_ID__', encodeURIComponent(String(messageId)));
                 };
 
+                const buildConversationMessageReactionUrl = (conversationId, messageId) => reactionUrlTemplate
+                    .replace('__CONVERSATION_ID__', encodeURIComponent(String(conversationId)))
+                    .replace('__MESSAGE_ID__', encodeURIComponent(String(messageId)));
+
                 const renderAttachmentMarkup = (attachment) => {
                     const url = attachment.url ?? '';
                     const name = attachment.original_name ?? 'archivo';
@@ -2547,6 +2599,48 @@
                     `;
                 };
 
+                const normalizeReactions = (reactions) => {
+                    const items = Array.isArray(reactions?.items) ? reactions.items : (Array.isArray(reactions) ? reactions : []);
+                    const safeItems = items.filter((item) => item && String(item.emoji || '') !== '');
+                    const distinct = [...new Set(safeItems.map((item) => String(item.emoji)))];
+
+                    return {
+                        items: safeItems,
+                        preview: distinct.slice(0, 4),
+                        hidden_count: Math.max(0, distinct.length - 4),
+                        distinct_count: distinct.length,
+                        selected_emoji: String(reactions?.selected_emoji || ''),
+                    };
+                };
+
+                const renderReactionBadgeMarkup = (reactions) => {
+                    const summary = normalizeReactions(reactions);
+
+                    if (summary.items.length === 0) {
+                        return '';
+                    }
+
+                    return `<button type="button" class="absolute bottom-0 left-2 z-20 inline-flex max-w-full translate-y-[85%] cursor-pointer items-center gap-1 rounded-full border border-slate-200 bg-white/95 px-2 py-0.5 text-sm shadow-sm transition hover:bg-slate-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-primary/40" data-chat-reactions aria-label="Ver reacciones">${summary.preview.map((emoji) => `<span>${escapeHtml(emoji)}</span>`).join('')}${summary.hidden_count > 0 ? `<span class="text-[11px] font-semibold text-slate-500">+${summary.hidden_count}</span>` : ''}</button>`;
+                };
+
+                const renderReactionPickerMarkup = (message) => {
+                    const selectedEmoji = normalizeReactions(message?.reactions).selected_emoji;
+
+                    return `<div class="mt-0.5 rounded-2xl border border-slate-200 bg-white p-3 shadow-lg" data-chat-reaction-picker>
+                        <p class="mb-2 px-1 text-[11px] font-semibold uppercase tracking-[0.14em] text-slate-500">Reaccionar</p>
+                        <div class="grid grid-cols-6 gap-1">${reactionEmojis.map((emoji) => `<button type="button" class="inline-flex h-9 w-9 cursor-pointer items-center justify-center rounded-xl text-lg transition hover:bg-slate-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-primary/40 ${selectedEmoji === emoji ? 'bg-brand-primary/10 ring-2 ring-brand-primary/40' : ''}" data-chat-reaction-option data-emoji="${escapeHtml(emoji)}" aria-label="Reaccionar con ${escapeHtml(emoji)}">${escapeHtml(emoji)}</button>`).join('')}</div>
+                    </div>`;
+                };
+
+                const renderReactionListMarkup = (reactions) => {
+                    const items = normalizeReactions(reactions).items;
+
+                    return `<div class="min-w-56 max-w-[calc(100vw-1rem)] overflow-y-auto overscroll-contain rounded-2xl border border-slate-200 bg-white p-3 shadow-lg" data-chat-reaction-list>
+                        <p class="mb-2 px-1 text-[11px] font-semibold uppercase tracking-[0.14em] text-slate-500">Reacciones</p>
+                        <div class="grid gap-1">${items.map((item) => `<div class="flex items-center justify-between gap-4 rounded-xl px-2 py-1.5 text-sm text-brand-secondary"><span class="min-w-0 truncate">${escapeHtml(String(item.user_name || 'Usuario'))}</span><span class="text-lg" aria-label="${escapeHtml(String(item.emoji))}">${escapeHtml(String(item.emoji))}</span></div>`).join('')}</div>
+                    </div>`;
+                };
+
                 const renderMessageMenuMarkup = (message) => {
                     const isLocked = isMessageActionLocked(message);
                     const canEditOrDelete = Boolean(message?.is_mine) && !Boolean(message?.is_deleted) && !isLocked;
@@ -2557,11 +2651,20 @@
                             </svg>
                             <span>Responder</span>
                         </button>`;
+                    const reactionButtonMarkup = `
+                        <button type="button" class="flex w-full cursor-pointer items-center gap-3 rounded-xl px-3 py-2 text-left text-sm font-medium text-brand-secondary transition hover:bg-slate-50" data-chat-message-react>
+                            <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4 shrink-0 text-brand-primary" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+                                <circle cx="12" cy="12" r="9" />
+                                <path stroke-linecap="round" stroke-linejoin="round" d="M9 10h.01M15 10h.01M9 15c.8 1 1.8 1.5 3 1.5S14.2 16 15 15" />
+                            </svg>
+                            <span>Reaccionar</span>
+                        </button>`;
 
                     if (!message?.is_mine) {
                         return `
                         <div class="mt-0.5 grid gap-2 rounded-2xl border border-slate-200 bg-white p-2 shadow-lg">
                             ${replyButtonMarkup}
+                            ${reactionButtonMarkup}
                         </div>
                     `;
                     }
@@ -2579,6 +2682,7 @@
                     return `
                     <div class="mt-0.5 grid gap-2 rounded-2xl border border-slate-200 bg-white p-2 shadow-lg">
                         ${replyButtonMarkup}
+                        ${reactionButtonMarkup}
                         <button type="button" class="${editButtonClass}" data-chat-message-edit${disabledAttributes}>
                             <svg xmlns="http://www.w3.org/2000/svg" class="${editIconClass}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
                                 <path stroke-linecap="round" stroke-linejoin="round" d="M16.862 3.487a2.5 2.5 0 0 1 3.536 3.536L7.5 19.92 3 21l1.08-4.5L16.862 3.487Z" />
@@ -2621,15 +2725,18 @@
 
                 const setMessageMenuState = (messageId, open) => {
                     const slot = findMessageMenuSlot(messageId);
+                    const messageElement = getMessageElement(messageId);
                     const message = currentMessages.find((item) => Number(item.id) === Number(messageId));
-                    const bubble = slot?.closest('[data-chat-message-bubble]');
+                    const bubble = messageElement?.querySelector('[data-chat-message-bubble]');
                     const trigger = bubble?.querySelector('[data-chat-message-trigger]');
+                    const reactionPopover = bubble?.querySelector('[data-chat-reaction-popover]');
 
                     if (!slot) {
                         return;
                     }
 
                     if (open) {
+                        reactionPopover?.remove();
                         slot.classList.remove('hidden');
                         slot.innerHTML = renderMessageMenuMarkup(message);
                         trigger?.classList.add('opacity-100');
@@ -2641,6 +2748,7 @@
 
                     slot.innerHTML = '';
                     slot.classList.add('hidden');
+                    reactionPopover?.remove();
                     trigger?.classList.remove('opacity-100');
                     if (trigger) {
                         trigger.style.removeProperty('opacity');
@@ -2652,7 +2760,20 @@
                         return;
                     }
 
-                    setMessageMenuState(activeMessageMenuId, true);
+                    const message = currentMessages.find((item) => Number(item.id) === Number(activeMessageMenuId));
+
+                    if (!message) {
+                        closeMessageMenu();
+                        return;
+                    }
+
+                    if (activeMessageMenuView === 'picker') {
+                        setMessageMenuMarkup(activeMessageMenuId, renderReactionPickerMarkup(message));
+                    } else if (activeMessageMenuView === 'list') {
+                        setMessageMenuMarkup(activeMessageMenuId, renderReactionListMarkup(message.reactions));
+                    } else {
+                        setMessageMenuState(activeMessageMenuId, true);
+                    }
                 };
 
                 const closeDeleteConfirmModal = () => {
@@ -2769,7 +2890,7 @@
                                         <span data-message-time ${showTime ? '' : 'class="hidden"'}>${escapeHtml(currentTimeLabel)}</span>
                                     </div>
                                 ` : `
-                                <div class="group relative min-w-[5.5rem] max-w-full overflow-x-hidden rounded-[1.1rem] px-3 py-2 shadow-sm transition ${isDeleted ? 'border border-dashed border-slate-300 bg-slate-100 text-slate-500' : (isMine ? 'bg-[#d9fdd3] pb-1.5 px-3 text-slate-800 hover:shadow-md' : 'border border-slate-200 bg-white pb-1.5 px-3 text-brand-secondary')}${mentionHighlightClass}${isPending ? ' ring-1 ring-amber-200' : ''}" data-chat-message-bubble>
+                                <div class="group relative min-w-[5.5rem] max-w-full overflow-visible rounded-[1.1rem] px-3 py-2 ${normalizeReactions(message.reactions).items.length > 0 ? 'mb-5' : ''} shadow-sm transition ${isDeleted ? 'border border-dashed border-slate-300 bg-slate-100 text-slate-500' : (isMine ? 'bg-[#d9fdd3] pb-1.5 px-3 text-slate-800 hover:shadow-md' : 'border border-slate-200 bg-white pb-1.5 px-3 text-brand-secondary')}${mentionHighlightClass}${isPending ? ' ring-1 ring-amber-200' : ''}" data-chat-message-bubble>
                                     ${renderReplyReferenceMarkup(message.reply_to)}
                                     ${senderNameHtml}
                                     ${isEditing ? `
@@ -2815,6 +2936,7 @@
                                             </span>` : ''}
                                         </span>
                                         </div>
+                                        ${renderReactionBadgeMarkup(message.reactions)}
                                     `}
                                 </div>
                                 <div class="hidden mt-0.5" data-chat-message-menu-slot></div>
@@ -2865,6 +2987,21 @@
 
                     messagesContainer.innerHTML = renderedMessages.join('');
                     latestMessageId = Number(safeMessages[safeMessages.length - 1]?.id ?? 0);
+
+                    if (activeMessageMenuId && activeMessageMenuView) {
+                        const activeMessageElement = getMessageElement(activeMessageMenuId);
+                        const activeMessage = safeMessages.find((item) => Number(item.id) === Number(activeMessageMenuId));
+
+                        if (activeMessageElement && activeMessage) {
+                            if (activeMessageMenuView === 'picker') {
+                                setMessageMenuMarkup(activeMessageMenuId, renderReactionPickerMarkup(activeMessage));
+                            } else if (activeMessageMenuView === 'list') {
+                                setMessageMenuMarkup(activeMessageMenuId, renderReactionListMarkup(activeMessage.reactions));
+                            } else {
+                                setMessageMenuState(activeMessageMenuId, true);
+                            }
+                        }
+                    }
 
                     if (preserveScroll === 'exact') {
                         wrapper.scrollTop = previousScrollTop;
@@ -3154,6 +3291,13 @@
                     }
 
                     activeMessageMenuId = null;
+                    activeMessageMenuView = null;
+                };
+
+                const closeReactionList = () => {
+                    if (activeMessageMenuView === 'list') {
+                        closeMessageMenu();
+                    }
                 };
 
                 const openMessageMenu = (messageElement) => {
@@ -3173,10 +3317,117 @@
                     }
 
                     activeMessageMenuId = messageId;
+                    activeMessageMenuView = 'menu';
                     editingMessageId = null;
                     editingMessageDraft = '';
                     setMessageMenuState(messageId, true);
 
+                };
+
+                const setMessageMenuMarkup = (messageId, markup) => {
+                    const slot = findMessageMenuSlot(messageId);
+                    const messageElement = getMessageElement(messageId);
+                    const trigger = messageElement?.querySelector('[data-chat-message-trigger]');
+                    const bubble = messageElement?.querySelector('[data-chat-message-bubble]');
+
+                    if (!slot || !bubble) return;
+
+                    if (activeMessageMenuView === 'list') {
+                        slot.innerHTML = '';
+                        slot.classList.add('hidden');
+                        bubble.querySelector('[data-chat-reaction-popover]')?.remove();
+
+                        const popover = document.createElement('div');
+                        popover.dataset.chatReactionPopover = 'true';
+                        popover.className = 'absolute left-2 z-40 w-64 max-w-[calc(100vw-1rem)]';
+                        popover.innerHTML = markup;
+                        bubble.appendChild(popover);
+                        const list = popover.querySelector('[data-chat-reaction-list]');
+
+                        window.requestAnimationFrame(() => {
+                            const badge = bubble.querySelector('[data-chat-reactions]');
+                            const badgeRect = badge?.getBoundingClientRect();
+                            const bubbleRect = bubble.getBoundingClientRect();
+                            const availableBelow = badgeRect ? window.innerHeight - badgeRect.bottom - 8 : window.innerHeight - bubbleRect.bottom - 8;
+                            const availableAbove = badgeRect ? badgeRect.top - 8 : bubbleRect.top - 8;
+                            const naturalHeight = list?.scrollHeight || 0;
+                            const openUpward = naturalHeight > availableBelow && availableAbove > availableBelow;
+                            const availableHeight = Math.max(80, Math.min(openUpward ? availableAbove : availableBelow, window.innerHeight - 24));
+
+                            if (openUpward) {
+                                popover.style.bottom = `${Math.max(0, bubbleRect.bottom - (badgeRect?.top || bubbleRect.top) + 8)}px`;
+                                popover.style.top = '';
+                            } else {
+                                popover.style.top = `${Math.max(0, (badgeRect?.bottom || bubbleRect.bottom) - bubbleRect.top + 8)}px`;
+                                popover.style.bottom = '';
+                            }
+
+                            if (list) {
+                                list.style.maxHeight = `${availableHeight}px`;
+                            }
+                        });
+
+                        trigger?.classList.add('opacity-100');
+                        if (trigger) trigger.style.opacity = '1';
+                        return;
+                    }
+
+                    bubble.querySelector('[data-chat-reaction-popover]')?.remove();
+                    slot.classList.remove('hidden');
+                    slot.innerHTML = markup;
+                    trigger?.classList.add('opacity-100');
+                    if (trigger) trigger.style.opacity = '1';
+                };
+
+                const openReactionPicker = (messageElement) => {
+                    const messageId = Number(messageElement?.dataset.messageId || 0);
+                    const message = currentMessages.find((item) => Number(item.id) === messageId);
+                    if (!messageId || !message) return;
+                    activeMessageMenuId = messageId;
+                    activeMessageMenuView = 'picker';
+                    setMessageMenuMarkup(messageId, renderReactionPickerMarkup(message));
+                };
+
+                const openReactionList = (messageElement) => {
+                    const messageId = Number(messageElement?.dataset.messageId || 0);
+                    const message = currentMessages.find((item) => Number(item.id) === messageId);
+                    if (!messageId || !message) return;
+                    activeMessageMenuId = messageId;
+                    activeMessageMenuView = 'list';
+                    setMessageMenuMarkup(messageId, renderReactionListMarkup(message.reactions));
+                };
+
+                const toggleMessageReaction = async (messageId, emoji) => {
+                    const conversationId = Number(wrapper.dataset.conversationId || sidebarSelectedConversationId || 0);
+                    if (!conversationId || !messageId || !reactionUrlTemplate) return;
+
+                    try {
+                        const response = await fetch(buildConversationMessageReactionUrl(conversationId, messageId), {
+                            method: 'POST',
+                            headers: {
+                                'Content-Type': 'application/json',
+                                'X-Requested-With': 'XMLHttpRequest',
+                                'X-CSRF-TOKEN': csrfToken,
+                                Accept: 'application/json',
+                            },
+                            body: JSON.stringify({ emoji }),
+                        });
+                        const payload = await response.json().catch(() => ({}));
+                        if (!response.ok) {
+                            showChatError(payload?.message || 'No se pudo guardar la reacción.');
+                            return;
+                        }
+
+                        const message = currentMessages.find((item) => Number(item.id) === Number(messageId));
+                        if (message) {
+                            message.reactions = normalizeReactions(payload.reactions);
+                            closeMessageMenu();
+                            renderMessages(currentMessages, { preserveScroll: 'exact' });
+                        }
+                    } catch (error) {
+                        console.error(error);
+                        showChatError('No se pudo guardar la reacción.');
+                    }
                 };
 
                 const getActiveMessage = () => currentMessages.find((message) => Number(message.id) === Number(activeMessageMenuId));
@@ -4510,6 +4761,14 @@
                 }, { passive: true });
 
                 messagesContainer.addEventListener('click', (event) => {
+                    const reactionBadge = event.target.closest('[data-chat-reactions]');
+                    if (reactionBadge) {
+                        event.preventDefault();
+                        event.stopPropagation();
+                        openReactionList(reactionBadge.closest('[data-message-id]'));
+                        return;
+                    }
+
                     const replyReference = event.target.closest('[data-chat-reply-reference][data-chat-reply-target-id]');
                     if (replyReference) {
                         event.preventDefault();
@@ -4534,6 +4793,22 @@
                         event.preventDefault();
                         event.stopPropagation();
                         void applyMessageAction('reply');
+                        return;
+                    }
+
+                    const reactionButton = event.target.closest('[data-chat-message-react]');
+                    if (reactionButton) {
+                        event.preventDefault();
+                        event.stopPropagation();
+                        openReactionPicker(reactionButton.closest('[data-message-id]'));
+                        return;
+                    }
+
+                    const reactionOption = event.target.closest('[data-chat-reaction-option]');
+                    if (reactionOption) {
+                        event.preventDefault();
+                        event.stopPropagation();
+                        void toggleMessageReaction(activeMessageMenuId, reactionOption.dataset.emoji || '');
                         return;
                     }
 
@@ -4881,7 +5156,6 @@
                     const link = event.target.closest('[data-chat-conversation-link], [data-chat-recipient-link], [data-chat-group-link]');
 
                     if (!link) {
-                        closeMessageMenu();
                         return;
                     }
 
@@ -4906,12 +5180,52 @@
                 });
 
                 document.addEventListener('click', (event) => {
-                    if (event.target.closest('[data-message-id]')) {
+                    if (activeMessageMenuView === 'list') {
+                        const opener = getMessageElement(activeMessageMenuId)?.querySelector('[data-chat-reactions]');
+
+                        // Reuse the selector's direct contains() test. Only the pill
+                        // that opened the list is inside; the list itself is outside.
+                        if (!opener || !opener.contains(event.target)) {
+                            closeReactionList();
+                        }
+
+                        return;
+                    }
+
+                    if (activeMessageMenuView === 'picker') {
+                        const picker = getMessageElement(activeMessageMenuId)?.querySelector('[data-chat-reaction-picker]');
+
+                        // Keep the picker open only while interacting with its own
+                        // grid. A click anywhere else is an outside click.
+                        if (picker && picker.contains(event.target)) {
+                            return;
+                        }
+
+                        closeMessageMenu();
+                        return;
+                    }
+
+                    if (activeMessageMenuView === 'menu') {
+                        const messageMenu = findMessageMenuSlot(activeMessageMenuId);
+                        const messageTrigger = getMessageElement(activeMessageMenuId)?.querySelector('[data-chat-message-trigger]');
+
+                        // Keep the menu open only for its own actions and trigger.
+                        // Any other click, including the rest of the message bubble,
+                        // is an outside click.
+                        if (messageMenu?.contains(event.target) || messageTrigger?.contains(event.target)) {
+                            return;
+                        }
+
+                        closeMessageMenu();
+                        return;
+                    }
+
+                    if (event.target instanceof Element && event.target.closest('[data-message-id]')) {
                         return;
                     }
 
                     closeMessageMenu();
-                });
+                }, true);
 
                 window.addEventListener('popstate', () => {
                     const conversationId = new URL(window.location.href).searchParams.get('conversation');

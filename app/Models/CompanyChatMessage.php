@@ -70,6 +70,13 @@ class CompanyChatMessage extends Model
         return $this->hasMany(CompanyChatMessageRead::class, 'company_chat_message_id');
     }
 
+    public function reactions(): HasMany
+    {
+        return $this->hasMany(CompanyChatMessageReaction::class, 'company_chat_message_id')
+            ->with('user')
+            ->orderBy('id');
+    }
+
     public function isRead(): bool
     {
         return $this->read_at !== null;
