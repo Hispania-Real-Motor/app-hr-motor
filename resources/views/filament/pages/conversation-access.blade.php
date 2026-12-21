@@ -293,6 +293,12 @@
                                 $messageState = $message->accessMessageState();
                                 $messageSide = $senderSideMap[(string) $message->sender_id] ?? 'left';
                                 $messageContent = $message->accessMessageContent();
+                                $isReplyMessage = filled($message->reply_to_message_id);
+                                $replyToMessage = $message->replyToMessage;
+                                $replyReferenceUnavailable = ! $replyToMessage || $replyToMessage->trashed();
+                                $replyReferenceContent = $replyReferenceUnavailable
+                                    ? 'Mensaje no disponible'
+                                    : $replyToMessage->accessMessageContent();
                             @endphp
 
                             <?php if ($isSystemMessage): ?>
@@ -346,6 +352,27 @@
                                                 <?php if ($isEditedMessage && $message->edited_at): ?>
                                                     · {{ $message->edited_at->format('d/m/Y H:i') }}
                                                 <?php endif; ?>
+                                            </div>
+                                        <?php endif; ?>
+
+                                        <?php if ($isReplyMessage): ?>
+                                            <div
+                                                class="mb-2 rounded-lg border-l-2 border-primary-400 bg-primary-50/70 px-3 py-2 text-sm dark:border-primary-500 dark:bg-primary-950/30"
+                                                data-chat-reply-reference
+                                                data-chat-reply-target-id="{{ $message->reply_to_message_id }}"
+                                            >
+                                                <div class="text-xs font-semibold text-primary-700 dark:text-primary-300">
+                                                    Respuesta al mensaje #{{ $message->reply_to_message_id }}
+                                                    @if ($replyToMessage?->sender)
+                                                        · {{ $replyToMessage->sender->name }}
+                                                    @endif
+                                                </div>
+                                                <div class="mt-1 whitespace-pre-line break-words text-gray-600 dark:text-gray-300 {{ $replyReferenceUnavailable ? 'italic' : '' }}">
+                                                    {{ $replyReferenceContent }}
+                                                </div>
+                                                @if ($replyToMessage && $replyToMessage->edited_at)
+                                                    <div class="mt-1 text-xs text-gray-500 dark:text-gray-400">Original editado</div>
+                                                @endif
                                             </div>
                                         <?php endif; ?>
 

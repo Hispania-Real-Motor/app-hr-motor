@@ -4,11 +4,13 @@ namespace App\Http\Controllers;
 
 use App\Events\CompanyChatConversationRead;
 use App\Events\CompanyChatMessageCreated;
+use App\Events\CompanyChatMessageReactionChanged;
 use App\Models\CompanyChatConversation;
 use App\Models\CompanyChatGroup;
 use App\Models\CompanyChatFavoriteContact;
 use App\Models\CompanyChatMessage;
 use App\Models\CompanyChatMessageRevision;
+use App\Models\CompanyChatMessageReaction;
 use App\Models\CompanyChatMessageRead;
 use App\Models\PolicyAcceptance;
 use App\Models\User;
@@ -30,6 +32,12 @@ use Symfony\Component\HttpFoundation\Response;
 
 class CompanyChatController extends Controller
 {
+    private const REACTION_EMOJIS = [
+        '👍', '👎', '👌', '🙌', '👏', '🙏',
+        '😂', '🤣', '😅', '😍', '❤️', '🔥',
+        '👀', '🤔', '😮', '😬', '🤦', '🤯',
+        '🥳', '💯', '🤡', '💀', '💩', '🫠',
+    ];
     private const MAX_ATTACHMENT_TOTAL_BYTES = 31457280;
     private const MAX_ATTACHMENT_FILE_KILOBYTES = 30720;
     private const CHAT_MESSAGES_PAGE_SIZE = 24;
@@ -316,6 +324,7 @@ class CompanyChatController extends Controller
         $allowedAttachmentMimeRule = 'mimes:jpg,jpeg,png,webp,gif,svg,pdf,txt,md,csv,doc,docx,xls,xlsx,ppt,pptx,zip,rar,json';
         $validated = $request->validate([
             'body' => ['nullable', 'string', 'max:4000'],
+            'reply_to_message_id' => ['nullable', 'integer'],
             'attachments' => ['nullable', 'array', 'max:4'],
             'attachments.*' => [
                 'file',
@@ -345,6 +354,19 @@ class CompanyChatController extends Controller
         }
 
         $body = trim((string) ($validated['body'] ?? ''));
+        $replyToMessageId = $validated['reply_to_message_id'] ?? null;
+        $replyToMessage = null;
+        if ($replyToMessageId !== null) {
+            $replyToMessage = $conversation->messages()
+                ->whereKey((int) $replyToMessageId)
+                ->first();
+
+            if (! $replyToMessage) {
+                throw ValidationException::withMessages([
+                    'reply_to_message_id' => 'El mensaje al que intentas responder ya no está disponible.',
+                ]);
+            }
+        }
         $attachments = $this->storeAttachments($request);
         $mentionedUserIds = $this->sanitizeMentionedUserIds(
             $conversation,
@@ -358,9 +380,10 @@ class CompanyChatController extends Controller
             ]);
         }
 
-        $message = DB::transaction(function () use ($conversation, $request, $body, $attachments, $mentionedUserIds): CompanyChatMessage {
+        $message = DB::transaction(function () use ($conversation, $request, $body, $attachments, $mentionedUserIds, $replyToMessageId): CompanyChatMessage {
             $message = $conversation->messages()->create([
                 'sender_id' => $request->user()->id,
+                'reply_to_message_id' => $replyToMessageId,
                 'body' => $body,
                 'attachments' => $attachments,
                 'mentioned_user_ids' => $mentionedUserIds,
@@ -372,7 +395,7 @@ class CompanyChatController extends Controller
                 'last_message_excerpt' => $message->preview_text,
             ])->save();
 
-            return $message->load('sender');
+            return $message->load(['sender', 'replyToMessage.sender', 'reactions.user']);
         });
 
         $this->hydrateMessageMentions(collect([$message]), $request->user());
@@ -401,6 +424,50 @@ class CompanyChatController extends Controller
 
         return redirect()->route('chat.beta', [
             'conversation' => $conversation->id,
+        ]);
+    }
+
+    public function toggleReaction(Request $request, CompanyChatConversation $conversation, CompanyChatMessage $message): JsonResponse
+    {
+        $this->ensureChatPolicyAccepted($request);
+        abort_unless(app_can_access_chat_beta($request->user()), 403);
+        abort_unless($conversation->involves($request->user()), 403);
+        abort_unless($message->company_chat_conversation_id === $conversation->id && ! $message->trashed(), 404);
+
+        $emoji = (string) $request->validate([
+            'emoji' => ['required', 'string', 'max:32', function (string $attribute, mixed $value, \Closure $fail): void {
+                if (! in_array((string) $value, self::REACTION_EMOJIS, true)) {
+                    $fail('El emoji de reacción no está permitido.');
+                }
+            }],
+        ])['emoji'];
+
+        $reaction = DB::transaction(function () use ($message, $request, $emoji): ?CompanyChatMessageReaction {
+            $existing = $message->reactions()->where('user_id', $request->user()->id)->first();
+
+            if ($existing?->emoji === $emoji) {
+                $existing->delete();
+
+                return null;
+            }
+
+            return CompanyChatMessageReaction::query()->updateOrCreate(
+                [
+                    'company_chat_message_id' => $message->id,
+                    'user_id' => $request->user()->id,
+                ],
+                ['emoji' => $emoji],
+            );
+        });
+
+        $message->load(['reactions.user']);
+        $reactions = $this->reactionsPayload($message, $request->user());
+        broadcast(new CompanyChatMessageReactionChanged($conversation->id, $message->id, $reactions))->toOthers();
+
+        return response()->json([
+            'message_id' => $message->id,
+            'reactions' => $reactions,
+            'selected_emoji' => $reaction?->emoji,
         ]);
     }
 
@@ -448,7 +515,7 @@ class CompanyChatController extends Controller
         $this->refreshConversationSummary($conversation);
 
         if ($request->expectsJson()) {
-            $message = $message->load('sender');
+            $message = $message->load(['sender', 'replyToMessage.sender', 'reactions.user']);
             $this->hydrateMessageMentions(collect([$message]), $request->user());
 
             return response()->json([
@@ -471,6 +538,7 @@ class CompanyChatController extends Controller
                     'show_time' => true,
                     'read_at' => $message->read_at?->toIso8601String(),
                     'attachments' => $this->formatAttachmentsForPayload($message),
+                    'reply_to' => $this->replyToMessagePayload($message),
                 ],
                 'conversation_id' => $conversation->id,
                 'last_message_at' => $conversation->fresh()->last_message_at?->toIso8601String(),
@@ -622,7 +690,7 @@ class CompanyChatController extends Controller
     ): array {
         $query = $conversation->messages()
             ->withTrashed()
-            ->with('sender');
+            ->with(['sender', 'replyToMessage.sender', 'reactions.user']);
 
         $hasMoreOlder = false;
         $hasMoreNewer = false;
@@ -1436,6 +1504,57 @@ class CompanyChatController extends Controller
             'show_time' => $forceShowTime || $nextDateKey !== $currentDateKey || $nextLabel !== $currentLabel,
             'read_at' => $message->read_at?->toIso8601String(),
             'attachments' => $this->formatAttachmentsForPayload($message),
+            'reply_to' => $this->replyToMessagePayload($message),
+            'reactions' => $this->reactionsPayload($message, $authUser),
+        ];
+    }
+
+    /**
+     * @return array{items:array<int,array{emoji:string,user_id:int,user_name:string}>,preview:array<int,string>,hidden_count:int,distinct_count:int,selected_emoji:string|null}
+     */
+    private function reactionsPayload(CompanyChatMessage $message, ?User $authUser = null): array
+    {
+        $items = $message->reactions->map(static fn (CompanyChatMessageReaction $reaction): array => [
+            'emoji' => $reaction->emoji,
+            'user_id' => (int) $reaction->user_id,
+            'user_name' => $reaction->user?->name ?? 'Usuario',
+        ])->values()->all();
+        $distinct = collect($items)->pluck('emoji')->unique()->values();
+
+        return [
+            'items' => $items,
+            'preview' => $distinct->take(4)->all(),
+            'hidden_count' => max(0, $distinct->count() - 4),
+            'distinct_count' => $distinct->count(),
+            'selected_emoji' => data_get(collect($items)->firstWhere('user_id', $authUser?->id), 'emoji'),
+        ];
+    }
+
+    /**
+     * @return array{id:int,available:bool,author:string|null,preview:string}|null
+     */
+    private function replyToMessagePayload(CompanyChatMessage $message): ?array
+    {
+        if (! $message->reply_to_message_id) {
+            return null;
+        }
+
+        $replyTo = $message->replyToMessage;
+
+        if (! $replyTo || $replyTo->trashed()) {
+            return [
+                'id' => $message->reply_to_message_id ? (int) $message->reply_to_message_id : null,
+                'available' => false,
+                'author' => null,
+                'preview' => 'Mensaje no disponible',
+            ];
+        }
+
+        return [
+            'id' => (int) $replyTo->id,
+            'available' => true,
+            'author' => $replyTo->isSystemMessage() ? 'Sistema' : ($replyTo->sender?->name ?? 'Usuario'),
+            'preview' => $replyTo->preview_text,
         ];
     }
 
