@@ -26,6 +26,45 @@
         $groupUnreadBadgeLabel = $groupUnreadTotal > 9 ? '+9' : (string) $groupUnreadTotal;
         $chatMessagesPageSize = 24;
         $chatMessagesSyncOverlap = 16;
+        $replyPreviewForMessage = static function ($message): ?array {
+            if (! $message?->reply_to_message_id) {
+                return null;
+            }
+
+            $replyTo = $message?->replyToMessage;
+
+            if (! $replyTo || $replyTo->trashed()) {
+                return [
+                    'id' => $message?->reply_to_message_id ? (int) $message->reply_to_message_id : null,
+                    'available' => false,
+                    'author' => null,
+                    'preview' => 'Mensaje no disponible',
+                ];
+            }
+
+            return [
+                'id' => (int) $replyTo->id,
+                'available' => true,
+                'author' => $replyTo->isSystemMessage() ? 'Sistema' : ($replyTo->sender?->name ?? 'Usuario'),
+                'preview' => $replyTo->preview_text,
+            ];
+        };
+        $reactionsForMessage = static function ($message, $authUser): array {
+            $items = collect($message?->reactions ?? [])->map(static fn ($reaction): array => [
+                'emoji' => (string) $reaction->emoji,
+                'user_id' => (int) $reaction->user_id,
+                'user_name' => $reaction->user?->name ?? 'Usuario',
+            ])->values();
+            $distinct = $items->pluck('emoji')->unique()->values();
+
+            return [
+                'items' => $items->all(),
+                'preview' => $distinct->take(4)->all(),
+                'hidden_count' => max(0, $distinct->count() - 4),
+                'distinct_count' => $distinct->count(),
+                'selected_emoji' => data_get($items->firstWhere('user_id', $authUser->id), 'emoji'),
+            ];
+        };
     @endphp
     <script>
         window.chatInitialConversationIsGroup = @js($selectedConversationIsGroup);
@@ -83,9 +122,9 @@
             data-chat-mobile-sidebar-open="false"
         >
         <div class="fixed inset-0 top-[calc(5rem+1px)] z-40 invisible opacity-0 pointer-events-none bg-slate-950/20 transition-opacity duration-300 md:hidden" aria-hidden="true" data-chat-mobile-sidebar-backdrop data-chat-sidebar-overlay></div>
-        <aside class="fixed left-0 top-[calc(5rem+1px)] z-50 flex h-[calc(100dvh-5rem-1px)] w-[4.75rem] max-w-[4.75rem] translate-x-0 overflow-hidden border-r border-slate-200 bg-white shadow-[12px_0_40px_rgba(15,23,42,0.04)] will-change-transform transform-gpu transition-[width,min-width,max-width,transform] duration-300 ease-in-out md:static md:z-auto md:h-full md:w-[21rem] md:max-w-[21rem] md:translate-x-0" aria-label="Conversaciones" data-chat-sidebar>
+        <aside class="fixed left-0 top-[calc(5rem+1px)] z-50 flex h-[calc(100dvh-5rem-1px)] w-0 min-w-0 max-w-0 translate-x-0 overflow-hidden border-r-0 bg-white shadow-none will-change-transform transform-gpu transition-[width,min-width,max-width,transform] duration-300 ease-in-out md:static md:z-auto md:h-full md:w-[21rem] md:min-w-0 md:max-w-[21rem] md:translate-x-0 md:border-r md:border-slate-200 md:shadow-[12px_0_40px_rgba(15,23,42,0.04)]" aria-label="Conversaciones" data-chat-sidebar>
             <div class="relative h-full w-full">
-            <div data-chat-sidebar-expanded-shell aria-hidden="true" class="absolute inset-0 flex h-full flex-col opacity-0 translate-x-[-8px] pointer-events-none transition-all duration-300 ease-in-out md:opacity-100 md:translate-x-0 md:pointer-events-auto">
+            <div data-chat-sidebar-expanded-shell aria-hidden="true" class="absolute inset-0 flex h-full w-[21rem] min-w-[21rem] flex-col opacity-0 translate-x-[-8px] pointer-events-none transition-all duration-300 ease-in-out md:opacity-100 md:translate-x-0 md:pointer-events-auto">
             <div class="flex min-h-[4.75rem] items-center border-b border-slate-200 px-4 py-2">
                 <div class="flex w-full items-center gap-2">
                         <button type="button" data-chat-sidebar-tab="favorites" aria-pressed="false"
@@ -390,7 +429,7 @@
             </div>
             </div>
 
-            <div class="absolute inset-0 flex h-full w-[4.75rem] flex-col items-center justify-center border-r border-slate-200 bg-white px-2 py-4 shadow-[12px_0_40px_rgba(15,23,42,0.04)] opacity-100 pointer-events-auto translate-x-0 scale-100 transition-all duration-300 ease-in-out md:opacity-0 md:pointer-events-none md:translate-x-2 md:scale-95" aria-hidden="false" data-chat-sidebar-collapsed-shell data-chat-mobile-sidebar-rail>
+            <div class="absolute inset-0 flex h-full w-[4.75rem] flex-col items-center justify-center border-r border-slate-200 bg-white px-2 py-4 shadow-[12px_0_40px_rgba(15,23,42,0.04)] opacity-100 pointer-events-auto translate-x-0 scale-100 transition-all duration-300 ease-in-out max-md:hidden md:opacity-0 md:pointer-events-none md:translate-x-2 md:scale-95" aria-hidden="false" data-chat-sidebar-collapsed-shell data-chat-mobile-sidebar-rail>
                 <button
                     type="button"
                     data-chat-sidebar-expand-button
@@ -406,7 +445,7 @@
             </div>
         </aside>
 
-        <section class="relative flex min-w-0 flex-1 flex-col bg-slate-100" data-chat-conversation-pane>
+        <section class="relative flex min-w-0 flex-1 flex-col overflow-x-hidden bg-slate-100" data-chat-conversation-pane>
             @if ($selectedConversation)
                 <div class="absolute inset-0 z-30 hidden items-center justify-center bg-slate-100" data-chat-conversation-loader role="status" aria-live="polite">
                     <div class="flex flex-col items-center gap-3 text-sm font-medium text-slate-600">
@@ -431,18 +470,22 @@
                 </div>
 
                 <header class="flex min-h-[4.75rem] items-center justify-between gap-4 border-b border-slate-200 bg-white px-5 py-2">
-                    <div class="flex min-w-0 items-center gap-3 {{ $selectedConversationIsGroup ? '' : 'hidden' }}" data-chat-header-group-shell>
-                        <button
-                            type="button"
-                            class="inline-flex h-10 w-10 shrink-0 cursor-pointer items-center justify-center rounded-2xl border border-slate-200 text-slate-500 transition hover:bg-slate-100 hover:text-brand-primary md:hidden"
-                            aria-label="Abrir panel lateral"
-                            aria-expanded="false"
-                            data-chat-mobile-sidebar-toggle
-                        >
-                            <svg xmlns="http://www.w3.org/2000/svg" class="block h-4 w-4 shrink-0 transition-transform duration-300" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" data-chat-mobile-sidebar-icon>
-                                <path stroke-linecap="round" stroke-linejoin="round" d="m9 18 6-6-6-6"></path>
-                            </svg>
-                        </button>
+                    <div class="flex min-w-0 items-center gap-0 {{ $selectedConversationIsGroup ? '' : 'hidden' }}" data-chat-header-group-shell>
+                        <span class="flex h-10 w-0 shrink-0 overflow-hidden opacity-0 transition-[width,margin-right,opacity] duration-300 ease-in-out motion-reduce:transition-none" data-chat-header-sidebar-slot aria-hidden="true">
+                            <button
+                                type="button"
+                                class="inline-flex h-10 w-10 shrink-0 cursor-pointer items-center justify-center rounded-2xl border border-slate-200 text-slate-500 transition hover:bg-slate-100 hover:text-brand-primary"
+                                aria-label="Abrir conversaciones"
+                                title="Abrir conversaciones"
+                                aria-expanded="false"
+                                data-chat-mobile-sidebar-toggle
+                            >
+                                <span class="contents" data-chat-mobile-sidebar-icon>
+                                    <x-heroicon-o-bars-3 class="block h-5 w-5 shrink-0" data-chat-sidebar-open-icon />
+                                    <x-heroicon-o-x-mark class="hidden h-5 w-5 shrink-0" data-chat-sidebar-close-icon />
+                                </span>
+                            </button>
+                        </span>
 
                         <div class="group flex min-w-0 items-center gap-3">
                             <div class="{{ $selectedConversationGroupAvatarUrl ? '' : 'hidden' }}" data-chat-group-header-avatar-shell>
@@ -491,54 +534,60 @@
                             </button>
                         </div>
                     </div>
-                    <div class="flex min-w-0 items-center gap-3 {{ $selectedConversationIsGroup ? 'hidden' : '' }}" data-chat-header-private-shell>
-                        <button
-                            type="button"
-                            class="inline-flex h-10 w-10 shrink-0 cursor-pointer items-center justify-center rounded-2xl border border-slate-200 text-slate-500 transition hover:bg-slate-100 hover:text-brand-primary md:hidden"
-                            aria-label="Abrir panel lateral"
-                            aria-expanded="false"
-                            data-chat-mobile-sidebar-toggle
-                        >
-                            <svg xmlns="http://www.w3.org/2000/svg" class="block h-4 w-4 shrink-0 transition-transform duration-300" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" data-chat-mobile-sidebar-icon>
-                                <path stroke-linecap="round" stroke-linejoin="round" d="m9 18 6-6-6-6"></path>
-                            </svg>
-                        </button>
+                    <div class="flex min-w-0 items-center gap-0 {{ $selectedConversationIsGroup ? 'hidden' : '' }}" data-chat-header-private-shell>
+                        <span class="flex h-10 w-0 shrink-0 overflow-hidden opacity-0 transition-[width,margin-right,opacity] duration-300 ease-in-out motion-reduce:transition-none" data-chat-header-sidebar-slot aria-hidden="true">
+                            <button
+                                type="button"
+                                class="inline-flex h-10 w-10 shrink-0 cursor-pointer items-center justify-center rounded-2xl border border-slate-200 text-slate-500 transition hover:bg-slate-100 hover:text-brand-primary"
+                                aria-label="Abrir conversaciones"
+                                title="Abrir conversaciones"
+                                aria-expanded="false"
+                                data-chat-mobile-sidebar-toggle
+                            >
+                                <span class="contents" data-chat-mobile-sidebar-icon>
+                                    <x-heroicon-o-bars-3 class="block h-5 w-5 shrink-0" data-chat-sidebar-open-icon />
+                                    <x-heroicon-o-x-mark class="hidden h-5 w-5 shrink-0" data-chat-sidebar-close-icon />
+                                </span>
+                            </button>
+                        </span>
 
-                        <button
-                            type="button"
-                            data-chat-private-header-avatar-button
-                            data-chat-private-header-avatar-src="{{ $selectedParticipantAvatarUrl }}"
-                            data-chat-private-header-avatar-alt="Avatar de {{ $selectedParticipantName }}"
-                            data-chat-private-header-avatar-title="{{ $selectedParticipantName }}"
-                            @click.stop="openImage({ src: $el.dataset.chatPrivateHeaderAvatarSrc, alt: $el.dataset.chatPrivateHeaderAvatarAlt, title: $el.dataset.chatPrivateHeaderAvatarTitle })"
-                            class="group relative cursor-pointer overflow-hidden rounded-2xl focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-primary/40"
-                            aria-label="Ampliar imagen de {{ $selectedParticipantName }}"
-                        >
-                            <img src="{{ $selectedParticipantAvatarUrl }}" alt="Avatar de {{ $selectedParticipantName }}" class="h-11 w-11 rounded-2xl object-cover transition duration-300 group-hover:scale-105 group-hover:brightness-75" data-chat-private-header-avatar>
-                            <span class="pointer-events-none absolute inset-0 flex items-center justify-center rounded-2xl bg-brand-secondary/0 text-[10px] font-semibold uppercase tracking-[0.18em] text-white opacity-0 transition duration-300 group-hover:bg-brand-secondary/35 group-hover:opacity-100">
-                                Ver
-                            </span>
-                        </button>
-                        <a
-                            href="{{ $selectedParticipantProfileUrl }}"
-                            class="min-w-0 transition hover:opacity-90"
-                            aria-label="Ver perfil de {{ $selectedParticipantName }}"
-                            data-chat-header-profile-link
-                            data-chat-private-header-profile-link
-                        >
-                            <span class="flex min-w-0 items-center gap-2">
-                                <h1 class="truncate text-base font-semibold text-brand-secondary" data-chat-private-header-name>{{ $selectedParticipantName }}</h1>
-                                <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4 shrink-0 text-amber-500 {{ $selectedParticipantIsFavorite ? '' : 'hidden' }}" viewBox="0 0 24 24" fill="none" aria-hidden="true" data-chat-favorite-star>
+                        <div class="group flex min-w-0 items-center gap-3">
+                            <button
+                                type="button"
+                                data-chat-private-header-avatar-button
+                                data-chat-private-header-avatar-src="{{ $selectedParticipantAvatarUrl }}"
+                                data-chat-private-header-avatar-alt="Avatar de {{ $selectedParticipantName }}"
+                                data-chat-private-header-avatar-title="{{ $selectedParticipantName }}"
+                                @click.stop="openImage({ src: $el.dataset.chatPrivateHeaderAvatarSrc, alt: $el.dataset.chatPrivateHeaderAvatarAlt, title: $el.dataset.chatPrivateHeaderAvatarTitle })"
+                                class="group relative cursor-pointer overflow-hidden rounded-2xl focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-primary/40"
+                                aria-label="Ampliar imagen de {{ $selectedParticipantName }}"
+                            >
+                                <img src="{{ $selectedParticipantAvatarUrl }}" alt="Avatar de {{ $selectedParticipantName }}" class="h-11 w-11 rounded-2xl object-cover transition duration-300 group-hover:scale-105 group-hover:brightness-75" data-chat-private-header-avatar>
+                                <span class="pointer-events-none absolute inset-0 flex items-center justify-center rounded-2xl bg-brand-secondary/0 text-[10px] font-semibold uppercase tracking-[0.18em] text-white opacity-0 transition duration-300 group-hover:bg-brand-secondary/35 group-hover:opacity-100">
+                                    Ver
+                                </span>
+                            </button>
+                            <a
+                                href="{{ $selectedParticipantProfileUrl }}"
+                                class="min-w-0 transition hover:opacity-90"
+                                aria-label="Ver perfil de {{ $selectedParticipantName }}"
+                                data-chat-header-profile-link
+                                data-chat-private-header-profile-link
+                            >
+                                <span class="flex min-w-0 items-center gap-2">
+                                    <h1 class="truncate text-base font-semibold text-brand-secondary" data-chat-private-header-name>{{ $selectedParticipantName }}</h1>
+                                    <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4 shrink-0 text-amber-500 {{ $selectedParticipantIsFavorite ? '' : 'hidden' }}" viewBox="0 0 24 24" fill="none" aria-hidden="true" data-chat-favorite-star>
                                     <path d="M11.245 4.174C11.4765 3.50808 11.5922 3.17513 11.7634 3.08285C11.9115 3.00298 12.0898 3.00298 12.238 3.08285C12.4091 3.17513 12.5248 3.50808 12.7563 4.174L14.2866 8.57639C14.3525 8.76592 14.3854 8.86068 14.4448 8.93125C14.4972 8.99359 14.5641 9.04218 14.6396 9.07278C14.725 9.10743 14.8253 9.10947 15.0259 9.11356L19.6857 9.20852C20.3906 9.22288 20.743 9.23007 20.8837 9.36432C21.0054 9.48051 21.0605 9.65014 21.0303 9.81569C20.9955 10.007 20.7146 10.2199 20.1528 10.6459L16.4387 13.4616C16.2788 13.5829 16.1989 13.6435 16.1501 13.7217C16.107 13.7909 16.0815 13.8695 16.0757 13.9507C16.0692 14.0427 16.0982 14.1387 16.1563 14.3308L17.506 18.7919C17.7101 19.4667 17.8122 19.8041 17.728 19.9793C17.6551 20.131 17.5108 20.2358 17.344 20.2583C17.1513 20.2842 16.862 20.0829 16.2833 19.6802L12.4576 17.0181C12.2929 16.9035 12.2106 16.8462 12.1211 16.8239C12.042 16.8043 11.9593 16.8043 11.8803 16.8239C11.7908 16.8462 11.7084 16.9035 11.5437 17.0181L7.71805 19.6802C7.13937 20.0829 6.85003 20.2842 6.65733 20.2583C6.49056 20.2358 6.34626 20.131 6.27337 19.9793C6.18915 19.8041 6.29123 19.4667 6.49538 18.7919L7.84503 14.3308C7.90313 14.1387 7.93218 14.0427 7.92564 13.9507C7.91986 13.8695 7.89432 13.7909 7.85123 13.7217C7.80246 13.6435 7.72251 13.5829 7.56262 13.4616L3.84858 10.6459C3.28678 10.2199 3.00588 10.007 2.97101 9.81569C2.94082 9.65014 2.99594 9.48051 3.11767 9.36432C3.25831 9.23007 3.61074 9.22289 4.31559 9.20852L8.9754 9.11356C9.176 9.10947 9.27631 9.10743 9.36177 9.07278C9.43726 9.04218 9.50414 8.99359 9.55657 8.93125C9.61593 8.86068 9.64887 8.76592 9.71475 8.57639L11.245 4.174Z" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
                                 </svg>
-                            </span>
-                            <p class="truncate text-xs text-slate-500" data-chat-private-header-role>
-                                {{ $selectedParticipantChatRoleLabel }} &middot; {{ $selectedParticipantDealershipName }}
-                                @if ($selectedParticipantIsDisabled)
-                                    <span class="ml-2 inline-flex rounded-full bg-slate-200 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-[0.16em] text-slate-600">Desactivado</span>
-                                @endif
-                            </p>
-                        </a>
+                                </span>
+                                <p class="truncate text-xs text-slate-500" data-chat-private-header-role>
+                                    {{ $selectedParticipantChatRoleLabel }} &middot; {{ $selectedParticipantDealershipName }}
+                                    @if ($selectedParticipantIsDisabled)
+                                        <span class="ml-2 inline-flex rounded-full bg-slate-200 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-[0.16em] text-slate-600">Desactivado</span>
+                                    @endif
+                                </p>
+                            </a>
+                        </div>
                     </div>
                     </div>
 
@@ -596,6 +645,7 @@
                     data-chat-store-url-template="{{ route('chat.beta.messages.store', ['conversation' => '__CONVERSATION_ID__']) }}"
                     data-chat-message-update-url-template="{{ route('chat.beta.messages.update', ['conversation' => '__CONVERSATION_ID__', 'message' => '__MESSAGE_ID__']) }}"
                     data-chat-message-destroy-url-template="{{ route('chat.beta.messages.destroy', ['conversation' => '__CONVERSATION_ID__', 'message' => '__MESSAGE_ID__']) }}"
+                    data-chat-message-reaction-url-template="{{ route('chat.beta.messages.reactions.toggle', ['conversation' => '__CONVERSATION_ID__', 'message' => '__MESSAGE_ID__']) }}"
                     data-poll-url="{{ route('chat.beta.messages.index', $selectedConversation) }}"
                     data-conversation-id="{{ $selectedConversation->id }}"
                     data-chat-messages-page-size="{{ $chatMessagesPageSize }}"
@@ -670,6 +720,8 @@
                                         $topMarginClass = 'mt-0.5';
                                     }
                                     $messageAttachments = collect($message->attachments ?? []);
+                                    $replyPreview = $replyPreviewForMessage($message);
+                                    $reactionSummary = $reactionsForMessage($message, $authUser);
                                     $isDeleted = $message->deleted_at !== null;
                                     $isEdited = $message->edited_at !== null && ! $isDeleted;
                                     $showSenderName = $selectedConversationIsGroup
@@ -702,15 +754,29 @@
                                                 <span data-message-time @if (! $showTime) class="hidden" @endif>{{ $currentTimeLabel }}</span>
                                             </div>
                                         @else
-                                            <div class="group relative min-w-[5rem] max-w-full overflow-x-hidden rounded-[1.1rem] px-3 py-2 shadow-sm transition {{ $isDeleted ? 'border border-dashed border-slate-300 bg-slate-100 text-slate-500' : ($isMine ? 'bg-[#d9fdd3] pb-4 pr-8 text-slate-800 hover:shadow-md' : 'border border-slate-200 bg-white text-brand-secondary') }} {{ (! $isDeleted && ! $isMine && (bool) ($message->mentions_auth_user ?? false)) ? 'ring-2 ring-sky-300 bg-sky-50/80 shadow-md' : '' }}">
+                                            <div class="group relative min-w-[5rem] max-w-full overflow-visible rounded-[1.1rem] px-3 py-2 {{ $reactionSummary['items'] !== [] ? 'mb-5' : '' }} shadow-sm transition {{ $isDeleted ? 'border border-dashed border-slate-300 bg-slate-100 text-slate-500' : ($isMine ? 'bg-[#d9fdd3] pb-1.5 px-3 text-slate-800 hover:shadow-md' : 'border border-slate-200 bg-white pb-1.5 px-3 text-brand-secondary') }} {{ (! $isDeleted && ! $isMine && (bool) ($message->mentions_auth_user ?? false)) ? 'ring-2 ring-sky-300 bg-sky-50/80 shadow-md' : '' }}" data-chat-message-bubble>
+                                                @if ($replyPreview && ($replyPreview['id'] || $message->reply_to_message_id))
+                                                    @if ($replyPreview['available'])
+                                                        <button type="button" class="mb-2 block w-full min-w-0 cursor-pointer rounded-xl border-l-2 border-brand-primary/50 bg-black/5 px-3 py-2 text-left transition hover:bg-brand-primary/[0.08] focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-primary/40" data-chat-reply-reference data-chat-reply-target-id="{{ $replyPreview['id'] }}" aria-label="Ir al mensaje original">
+                                                    @else
+                                                        <div class="mb-2 min-w-0 rounded-xl border-l-2 border-brand-primary/50 bg-black/5 px-3 py-2 text-left" data-chat-reply-reference>
+                                                    @endif
+                                                        <p class="truncate text-[11px] font-semibold text-brand-primary">{{ $replyPreview['available'] ? ($replyPreview['author'] ?: 'Usuario') : 'Mensaje no disponible' }}</p>
+                                                        <p class="mt-0.5 truncate text-xs text-slate-500">{{ $replyPreview['preview'] }}</p>
+                                                    @if ($replyPreview['available'])
+                                                        </button>
+                                                    @else
+                                                        </div>
+                                                    @endif
+                                                @endif
                                                 @if ($showSenderName)
                                                     <p class="mb-1 truncate text-[11px] font-semibold uppercase tracking-[0.16em] text-slate-500">
                                                         {{ $message->sender?->name ?? 'Usuario' }}
                                                     </p>
                                                 @endif
-                                                @if ($isMine && ! $isDeleted)
+                                                @if (! $isSystem && ! $isDeleted)
                                                     <button type="button"
-                                                        class="absolute bottom-1 left-2 inline-flex h-5 w-5 cursor-pointer items-center justify-center rounded-full bg-white/75 text-slate-500 opacity-0 shadow-sm transition hover:bg-white hover:text-brand-secondary group-hover:opacity-100"
+                                                        class="absolute bottom-1 {{ $isMine ? 'left-2' : 'right-2' }} inline-flex h-5 w-5 cursor-pointer items-center justify-center rounded-full bg-white/75 text-slate-500 opacity-100 shadow-sm transition hover:bg-white hover:text-brand-secondary md:opacity-0 md:group-hover:opacity-100 md:group-focus-within:opacity-100"
                                                         aria-label="Abrir opciones del mensaje"
                                                         data-chat-message-trigger>
                                                         <svg xmlns="http://www.w3.org/2000/svg" class="h-3.5 w-3.5" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
@@ -719,7 +785,8 @@
                                                     </button>
                                                 @endif
 
-                                                <div class="min-w-0 max-w-full overflow-x-hidden" data-chat-message-content>
+                                                <div class="contents" data-chat-message-content>
+                                                    <div class="flex w-full min-w-0 items-end gap-2 {{ ($isMine && $replyPreview && ($replyPreview['id'] || $message->reply_to_message_id)) ? 'justify-end' : '' }}">
                                                     @if ($isDeleted)
                                                         <div class="flex items-center gap-2 text-sm font-medium text-slate-500">
                                                             <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
@@ -728,7 +795,7 @@
                                                             <span>Este mensaje ha sido eliminado.</span>
                                                         </div>
                                                     @elseif (filled($message->body))
-                                                        <p class="whitespace-pre-line break-words [overflow-wrap:anywhere] text-[15px] leading-[1.45]">{!! $message->rendered_body_html ?? e($message->body) !!}</p>
+                                                        <span class="{{ ($isMine && $replyPreview && ($replyPreview['id'] || $message->reply_to_message_id)) ? 'min-w-0 max-w-full shrink' : 'min-w-0 flex-1' }} whitespace-pre-line break-words [overflow-wrap:anywhere] text-[15px] leading-[1.45]">{!! $message->rendered_body_html ?? e($message->body) !!}</span>
                                                     @endif
 
                                                     @if (! $isDeleted && $messageAttachments->isNotEmpty())
@@ -781,16 +848,6 @@
                                                         </div>
                                                     @endif
 
-                                                    @if ($isMine && ! $isDeleted)
-                                                        <span class="absolute bottom-1.5 right-3 inline-flex items-center {{ $message->read_at ? 'text-sky-500' : 'text-slate-400' }}" data-message-checks>
-                                                        <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" viewBox="0 0 24 24" fill="none">
-                                                                <line x1="13.22" y1="16.5" x2="21" y2="7.5" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" />
-                                                                <polyline points="3 11.88 7 16.5 14.78 7.5" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" fill="none" />
-                                                            </svg>
-                                                        </span>
-                                                    @endif
-                                                </div>
-
                                                 @if ($isMine)
                                                     <div class="hidden" data-chat-message-inline-editor>
                                                         <textarea
@@ -803,14 +860,34 @@
                                                         </div>
                                                     </div>
                                                 @endif
-                                            </div>
-                                            <div class="hidden mt-0.5" data-chat-message-menu-slot></div>
-                                            <div class="{{ $showTime ? 'mt-1' : 'mt-0.5' }} flex items-center gap-1 text-[11px] {{ $isMine ? 'justify-end text-slate-500' : 'justify-start text-slate-400' }}">
+                                                <span class="{{ ($isMine && $replyPreview && ($replyPreview['id'] || $message->reply_to_message_id)) ? '' : 'ml-auto' }} inline-flex shrink-0 items-center gap-1 whitespace-nowrap align-baseline text-[11px] {{ $isMine ? 'text-slate-500' : 'text-slate-400' }}">
                                                 @if ($isEdited)
                                                     <span class="text-[10px] italic text-slate-400">Editado</span>
                                                 @endif
-                                                <span data-message-time @if (! $showTime) class="hidden" @endif>{{ $currentTimeLabel }}</span>
+                                                <span data-message-time>{{ $currentTimeLabel }}</span>
+                                                @if ($isMine && ! $isDeleted)
+                                                    <span class="inline-flex items-center {{ $message->read_at ? 'text-sky-500' : 'text-slate-400' }}" data-message-checks>
+                                                        <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" viewBox="0 0 24 24" fill="none">
+                                                            <line x1="13.22" y1="16.5" x2="21" y2="7.5" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" />
+                                                            <polyline points="3 11.88 7 16.5 14.78 7.5" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" fill="none" />
+                                                        </svg>
+                                                    </span>
+                                                @endif
+                                                </span>
+                                                    </div>
+                                                    @if ($reactionSummary['items'] !== [])
+                                                        <button type="button" class="absolute bottom-0 left-2 z-20 inline-flex max-w-full translate-y-[85%] cursor-pointer items-center gap-1 rounded-full border border-slate-200 bg-white/95 px-2 py-0.5 text-sm shadow-sm transition hover:bg-slate-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-primary/40" data-chat-reactions data-reactions='@json($reactionSummary['items'])' aria-label="Ver reacciones">
+                                                            @foreach ($reactionSummary['preview'] as $reactionEmoji)
+                                                                <span>{{ $reactionEmoji }}</span>
+                                                            @endforeach
+                                                            @if ($reactionSummary['hidden_count'] > 0)
+                                                                <span class="text-[11px] font-semibold text-slate-500">+{{ $reactionSummary['hidden_count'] }}</span>
+                                                            @endif
+                                                        </button>
+                                                    @endif
+                                                </div>
                                             </div>
+                                            <div class="hidden mt-0.5" data-chat-message-menu-slot></div>
                                         @endif
                                     </div>
                                 </div>
@@ -846,6 +923,16 @@
                                 Este usuario está desactivado. No puedes enviarle mensajes, emojis ni archivos.
                             </div>
                         @endif
+
+                        <div class="mb-3 hidden items-start gap-3 rounded-[1.2rem] border border-brand-primary/15 bg-brand-primary/[0.04] px-3 py-2.5" data-chat-reply-preview aria-live="polite">
+                            <div class="min-w-0 flex-1 border-l-2 border-brand-primary/60 pl-3">
+                                <p class="truncate text-xs font-semibold text-brand-primary" data-chat-reply-preview-author></p>
+                                <p class="mt-0.5 truncate text-sm text-slate-500" data-chat-reply-preview-text></p>
+                            </div>
+                            <button type="button" class="inline-flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-full text-slate-400 transition hover:bg-white hover:text-rose-500" aria-label="Cancelar respuesta" data-chat-reply-cancel>
+                                <span aria-hidden="true" class="text-xl leading-none">×</span>
+                            </button>
+                        </div>
 
                         <div class="absolute bottom-full right-16 mb-3 hidden w-72 rounded-[1.5rem] border border-slate-200 bg-white p-3 shadow-xl" data-chat-emoji-picker>
                             <div class="grid grid-cols-8 gap-1">
@@ -954,7 +1041,24 @@
                     </form>
                 </footer>
             @else
-                <div class="flex min-w-0 w-full max-w-full flex-1 items-center justify-center overflow-x-hidden px-4 py-10 pl-[5.75rem] sm:px-10 sm:py-12 sm:pl-[6.75rem] md:px-6 md:py-12 md:pl-6" data-chat-empty-state>
+                <header class="flex min-h-[4.75rem] items-center border-b border-slate-200 bg-white px-5 py-2" data-chat-empty-header>
+                    <span class="flex h-10 w-0 shrink-0 overflow-hidden opacity-0 transition-[width,margin-right,opacity] duration-300 ease-in-out motion-reduce:transition-none" data-chat-header-sidebar-slot aria-hidden="true">
+                        <button
+                            type="button"
+                            class="inline-flex h-10 w-10 shrink-0 cursor-pointer items-center justify-center rounded-2xl border border-slate-200 text-slate-500 transition hover:bg-slate-100 hover:text-brand-primary"
+                            aria-label="Abrir conversaciones"
+                            title="Abrir conversaciones"
+                            aria-expanded="false"
+                            data-chat-mobile-sidebar-toggle
+                        >
+                            <span class="contents" data-chat-mobile-sidebar-icon>
+                                <x-heroicon-o-bars-3 class="block h-5 w-5 shrink-0" data-chat-sidebar-open-icon />
+                                <x-heroicon-o-x-mark class="hidden h-5 w-5 shrink-0" data-chat-sidebar-close-icon />
+                            </span>
+                        </button>
+                    </span>
+                </header>
+                <div class="flex min-w-0 w-full max-w-full flex-1 items-center justify-center overflow-x-hidden px-4 py-10 sm:px-10 sm:py-12 md:px-6 md:py-12" data-chat-empty-state>
                     <div class="flex w-full min-w-0 max-w-full flex-col items-center text-center">
                         <div class="relative h-44 w-52 sm:h-60 sm:w-72" aria-hidden="true">
                             <svg xmlns="http://www.w3.org/2000/svg" class="absolute left-1 top-1 h-12 w-16 rotate-[-12deg] text-brand-secondary/35 sm:left-2 sm:top-2 sm:h-16 sm:w-20" viewBox="0 0 80 64" fill="none">
@@ -1121,6 +1225,10 @@
                 const attachmentsButton = document.querySelector('[data-chat-attachments-button]');
                 const attachmentsPreview = document.querySelector('[data-chat-attachments-preview]');
                 const attachmentsChips = document.querySelector('[data-chat-attachments-chips]');
+                const replyPreview = document.querySelector('[data-chat-reply-preview]');
+                const replyPreviewAuthor = document.querySelector('[data-chat-reply-preview-author]');
+                const replyPreviewText = document.querySelector('[data-chat-reply-preview-text]');
+                const replyCancelButton = document.querySelector('[data-chat-reply-cancel]');
                 const composerShell = document.querySelector('[data-chat-composer-shell]');
                 const composerDropzoneHint = document.querySelector('[data-chat-dropzone-hint]');
                 const conversationPane = document.querySelector('[data-chat-conversation-pane]');
@@ -1183,6 +1291,8 @@
                 const summaryUrl = summaryRoot?.dataset.chatSummaryUrl;
                 const messagesUrlTemplate = wrapper?.dataset.chatMessagesUrlTemplate;
                 const storeUrlTemplate = wrapper?.dataset.chatStoreUrlTemplate;
+                const reactionUrlTemplate = wrapper?.dataset.chatMessageReactionUrlTemplate || '';
+                const reactionEmojis = @js(['👍', '👎', '👌', '🙌', '👏', '🙏', '😂', '🤣', '😅', '😍', '❤️', '🔥', '👀', '🤔', '😮', '😬', '🤦', '🤯', '🥳', '💯', '🤡', '💀', '💩', '🫠']);
                 const composerDisabled = root?.dataset.chatComposerDisabled === '1';
                 const historyLoader = document.querySelector('[data-chat-history-loader]');
                 const headerGroupShell = document.querySelector('[data-chat-header-group-shell]');
@@ -1213,7 +1323,10 @@
                 const groupModalAvatar = document.querySelector('[data-chat-group-modal-avatar]');
                 const mobileSidebarBackdrop = document.querySelector('[data-chat-mobile-sidebar-backdrop]');
                 const mobileSidebarToggleButtons = Array.from(document.querySelectorAll('[data-chat-mobile-sidebar-toggle]'));
+                const headerSidebarSlots = Array.from(document.querySelectorAll('[data-chat-header-sidebar-slot]'));
                 const mobileSidebarIcons = Array.from(document.querySelectorAll('[data-chat-mobile-sidebar-icon]'));
+                const sidebarOpenIcons = Array.from(document.querySelectorAll('[data-chat-sidebar-open-icon]'));
+                const sidebarCloseIcons = Array.from(document.querySelectorAll('[data-chat-sidebar-close-icon]'));
                 const sidebarExpandedShell = document.querySelector('[data-chat-sidebar-expanded-shell]');
                 const sidebarCollapsedShell = document.querySelector('[data-chat-sidebar-collapsed-shell]');
                 const sidebarCollapseButton = document.querySelector('[data-chat-sidebar-collapse-button]');
@@ -1224,7 +1337,7 @@
                     return;
                 }
 
-                const hasComposer = Boolean(wrapper && messagesContainer && form && input && pollUrl && messagesUrlTemplate && storeUrlTemplate && attachmentsInput && attachmentsButton && attachmentsPreview && attachmentsChips && composerShell && composerDropzoneHint && conversationPane && conversationDropzoneHint && chatError && emojiButton && emojiPicker && mentionSuggestionsPanel && mentionSuggestionsList);
+                const hasComposer = Boolean(wrapper && messagesContainer && form && input && pollUrl && messagesUrlTemplate && storeUrlTemplate && attachmentsInput && attachmentsButton && attachmentsPreview && attachmentsChips && replyPreview && replyPreviewAuthor && replyPreviewText && replyCancelButton && composerShell && composerDropzoneHint && conversationPane && conversationDropzoneHint && chatError && emojiButton && emojiPicker && mentionSuggestionsPanel && mentionSuggestionsList);
                 const canCompose = hasComposer && !composerDisabled;
                 let currentConversationIsGroup = Boolean(window.chatInitialConversationIsGroup);
                 let currentConversationParticipants = Array.isArray(window.chatInitialConversationParticipants) ? window.chatInitialConversationParticipants : [];
@@ -1249,8 +1362,10 @@
                 let currentMessages = [];
                 let currentMessagesFingerprint = '';
                 let activeMessageMenuId = null;
+                let activeMessageMenuView = null;
                 let editingMessageId = null;
                 let editingMessageDraft = '';
+                let pendingReply = null;
                 let pendingDeleteMessageId = null;
                 let conversationRevision = 0;
                 let conversationLoading = false;
@@ -1311,7 +1426,7 @@
                 let realtimeSuppressed = false;
                 let chatRealtimeConnected = false;
                 const realtimeCurrentUserId = Number(window.chatCurrentUserId || 0);
-                currentMessages = @js($selectedConversationMessages->values()->map(function ($message, $index) use ($authUser, $selectedConversationMessages) {
+                currentMessages = @js($selectedConversationMessages->values()->map(function ($message, $index) use ($authUser, $selectedConversationMessages, $replyPreviewForMessage, $reactionsForMessage) {
                     $nextMessage = $selectedConversationMessages->get($index + 1);
                     $currentTimeLabel = $message->created_at?->translatedFormat('H:i');
                     $nextTimeLabel = $nextMessage?->created_at?->translatedFormat('H:i');
@@ -1332,6 +1447,11 @@
                         'updated_at' => $message->updated_at?->toIso8601String(),
                         'edited_at' => $message->edited_at?->toIso8601String(),
                         'deleted_at' => $message->deleted_at?->toIso8601String(),
+                        'preview_text' => $message->preview_text,
+                        'sender_name' => $message->is_system ? null : $message->sender?->name,
+                        'is_system' => (bool) $message->is_system,
+                        'reply_to' => $replyPreviewForMessage($message),
+                        'reactions' => $reactionsForMessage($message, $authUser),
                         'created_at_label' => $currentTimeLabel,
                         'show_time' => $nextDateKey !== $currentDateKey || $nextTimeLabel !== $currentTimeLabel,
                     ];
@@ -1348,6 +1468,10 @@
                             mentioned_user_ids: Array.isArray(message.mentioned_user_ids) ? message.mentioned_user_ids.map((value) => Number(value)).sort((first, second) => first - second) : [],
                             mentions_me: Boolean(message.mentions_me),
                             attachments_count: Array.isArray(message.attachments) ? message.attachments.length : 0,
+                            reply_to_id: Number(message.reply_to?.id ?? message.reply_to_message_id ?? 0),
+                            reply_to_available: Boolean(message.reply_to?.available),
+                            reply_to_preview: String(message.reply_to?.preview ?? ''),
+                            reactions: Array.isArray(message.reactions?.items) ? message.reactions.items.map((reaction) => `${Number(reaction.user_id || 0)}:${String(reaction.emoji || '')}`) : [],
                         })),
                     );
                 };
@@ -1393,7 +1517,7 @@
 
                     return Array.from(mergedMessages.values()).sort(compareMessagesChronologically);
                 };
-                const buildPendingOutgoingMessage = ({ body, attachments = [], mentionedUserIds = [] }) => {
+                const buildPendingOutgoingMessage = ({ body, attachments = [], mentionedUserIds = [], replyTo = null }) => {
                     const now = new Date();
                     const isoNow = now.toISOString();
                     return {
@@ -1415,6 +1539,7 @@
                         show_time: true,
                         is_pending: true,
                         pending_attachments: Array.isArray(attachments) ? attachments : [],
+                        reply_to: replyTo,
                     };
                 };
                 const getPersistedMessageIds = () => {
@@ -1573,6 +1698,19 @@
 
                     if (conversationId === activeConversationId) {
                         queueRealtimeMessagesSync();
+                    }
+
+                    queueRealtimeSidebarRefresh();
+                };
+
+                const handleRealtimeReactionEvent = (payload) => {
+                    const conversationId = Number(payload?.conversation_id || 0);
+                    const activeConversationId = Number(wrapper?.dataset.conversationId || sidebarSelectedConversationId || 0);
+                    const message = currentMessages.find((item) => Number(item.id) === Number(payload?.message_id || 0));
+
+                    if (conversationId === activeConversationId && message && payload?.reactions) {
+                        message.reactions = normalizeReactions(payload.reactions);
+                        renderMessages(currentMessages, { preserveScroll: 'exact' });
                     }
 
                     queueRealtimeSidebarRefresh();
@@ -1800,7 +1938,9 @@
                             })()
                             : payload.data;
 
-                        if (payload.event === 'chat.message.created' || payload.event === 'chat.conversation.read') {
+                        if (payload.event === 'chat.message.reactions.changed') {
+                            handleRealtimeReactionEvent(eventData);
+                        } else if (payload.event === 'chat.message.created' || payload.event === 'chat.conversation.read') {
                             handleRealtimeChatEvent(eventData);
                         }
                     });
@@ -1849,15 +1989,21 @@
 
                 const setSidebarCollapsed = (collapsed) => {
                     sidebarCollapsed = Boolean(collapsed);
+                    sidebarExpandedShell.style.width = '21rem';
+                    sidebarExpandedShell.style.minWidth = '21rem';
 
                     if (sidebarCollapsed) {
-                        sidebar.style.width = '4.75rem';
-                        sidebar.style.minWidth = '4.75rem';
-                        sidebar.style.maxWidth = '4.75rem';
+                        sidebar.style.width = '0';
+                        sidebar.style.minWidth = '0';
+                        sidebar.style.maxWidth = '0';
+                        sidebar.style.borderRightWidth = '0';
+                        sidebar.style.boxShadow = 'none';
                     } else {
                         sidebar.style.removeProperty('width');
                         sidebar.style.removeProperty('min-width');
                         sidebar.style.removeProperty('max-width');
+                        sidebar.style.removeProperty('border-right-width');
+                        sidebar.style.removeProperty('box-shadow');
                     }
 
                     sidebarExpandedShell.classList.toggle('opacity-0', sidebarCollapsed);
@@ -1876,13 +2022,60 @@
                     sidebarCollapsedShell.classList.toggle('scale-95', !sidebarCollapsed);
                     sidebarCollapsedShell.classList.toggle('pointer-events-none', !sidebarCollapsed);
                     sidebarCollapseButton.classList.toggle('hidden', sidebarCollapsed);
+                    sidebarCollapseButton.style.display = sidebarCollapsed ? 'none' : '';
+                    sidebarCollapseButton.setAttribute('tabindex', sidebarCollapsed ? '-1' : '0');
+                    sidebarCollapseButton.setAttribute('aria-hidden', sidebarCollapsed ? 'true' : 'false');
                     sidebarExpandButton.classList.toggle('hidden', !sidebarCollapsed);
+                    sidebarExpandButton.style.display = 'none';
                     sidebarExpandedShell.setAttribute('aria-hidden', sidebarCollapsed ? 'true' : 'false');
                     sidebarCollapsedShell.setAttribute('aria-hidden', sidebarCollapsed ? 'false' : 'true');
+                    sidebarExpandedShell.toggleAttribute('inert', sidebarCollapsed);
+                    sidebarCollapsedShell.setAttribute('inert', '');
                     sidebarCollapseButton.setAttribute('aria-expanded', sidebarCollapsed ? 'false' : 'true');
                     sidebarExpandButton.setAttribute('aria-expanded', sidebarCollapsed ? 'true' : 'false');
+                    syncHeaderSidebarControls();
                 };
                 window.chatSetSidebarCollapsed = setSidebarCollapsed;
+
+                const syncHeaderSidebarControls = () => {
+                    const isDesktop = window.matchMedia('(min-width: 768px)').matches;
+                    const isPanelOpen = isDesktop ? !sidebarCollapsed : mobileSidebarOpen;
+
+                    mobileSidebarToggleButtons.forEach((button) => {
+                        const label = isPanelOpen ? 'Cerrar conversaciones' : 'Abrir conversaciones';
+                        button.setAttribute('aria-label', label);
+                        button.setAttribute('title', label);
+                        button.setAttribute('aria-expanded', isPanelOpen ? 'true' : 'false');
+
+                        if (isDesktop) {
+                            const isHeaderControlVisible = sidebarCollapsed;
+                            button.style.removeProperty('display');
+                            button.setAttribute('tabindex', isHeaderControlVisible ? '0' : '-1');
+                            button.setAttribute('aria-hidden', isHeaderControlVisible ? 'false' : 'true');
+                            button.toggleAttribute('inert', !isHeaderControlVisible);
+                        } else {
+                            button.style.removeProperty('display');
+                            button.removeAttribute('tabindex');
+                            button.setAttribute('aria-hidden', 'false');
+                            button.removeAttribute('inert');
+                        }
+                    });
+                    headerSidebarSlots.forEach((slot) => {
+                        const isHeaderControlVisible = !isDesktop || sidebarCollapsed;
+                        slot.style.width = isHeaderControlVisible ? '2.5rem' : '0';
+                        slot.style.marginRight = isHeaderControlVisible ? '0.75rem' : '0';
+                        slot.style.opacity = isHeaderControlVisible ? '1' : '0';
+                        slot.style.pointerEvents = isHeaderControlVisible ? 'auto' : 'none';
+                        slot.setAttribute('aria-hidden', isHeaderControlVisible ? 'false' : 'true');
+                        slot.toggleAttribute('inert', !isHeaderControlVisible);
+                    });
+                    sidebarExpandButton.classList.add('hidden');
+                    sidebarExpandButton.style.display = 'none';
+                    sidebarExpandButton.setAttribute('tabindex', '-1');
+                    sidebarExpandButton.setAttribute('aria-hidden', 'true');
+                    sidebarOpenIcons.forEach((icon) => icon.classList.toggle('hidden', isPanelOpen));
+                    sidebarCloseIcons.forEach((icon) => icon.classList.toggle('hidden', !isPanelOpen));
+                };
 
                 const setMobileSidebarOpen = (open) => {
                     if (!mobileSidebarBackdrop || !mobileSidebarIcons.length) {
@@ -1893,9 +2086,11 @@
 
                     if (window.matchMedia('(max-width: 767px)').matches) {
                         sidebarCollapsed = false;
-                        sidebar.style.width = mobileSidebarOpen ? 'min(20rem, 85vw)' : '4.75rem';
-                        sidebar.style.minWidth = mobileSidebarOpen ? 'min(20rem, 85vw)' : '4.75rem';
-                        sidebar.style.maxWidth = mobileSidebarOpen ? '85vw' : '4.75rem';
+                        sidebarExpandedShell.style.width = 'min(20rem, 85vw)';
+                        sidebarExpandedShell.style.minWidth = 'min(20rem, 85vw)';
+                        sidebar.style.width = mobileSidebarOpen ? 'min(20rem, 85vw)' : '0';
+                        sidebar.style.minWidth = mobileSidebarOpen ? 'min(20rem, 85vw)' : '0';
+                        sidebar.style.maxWidth = mobileSidebarOpen ? '85vw' : '0';
                         sidebarExpandedShell.classList.toggle('opacity-100', mobileSidebarOpen);
                         sidebarExpandedShell.classList.toggle('translate-x-0', mobileSidebarOpen);
                         sidebarExpandedShell.classList.toggle('pointer-events-auto', mobileSidebarOpen);
@@ -1911,9 +2106,17 @@
                         sidebarCollapsedShell.classList.toggle('scale-95', mobileSidebarOpen);
                         sidebarCollapsedShell.classList.toggle('pointer-events-none', mobileSidebarOpen);
                         sidebarCollapseButton.classList.toggle('hidden', !mobileSidebarOpen);
-                        sidebarExpandButton.classList.toggle('hidden', mobileSidebarOpen);
+                        sidebarCollapseButton.style.display = mobileSidebarOpen ? '' : 'none';
+                        sidebarCollapseButton.setAttribute('tabindex', mobileSidebarOpen ? '0' : '-1');
+                        sidebarCollapseButton.setAttribute('aria-hidden', mobileSidebarOpen ? 'false' : 'true');
+                        sidebarExpandButton.classList.add('hidden');
+                        sidebarExpandButton.style.display = 'none';
+                        sidebarExpandButton.setAttribute('tabindex', '-1');
+                        sidebarExpandButton.setAttribute('aria-hidden', 'true');
                         sidebarExpandedShell.setAttribute('aria-hidden', mobileSidebarOpen ? 'false' : 'true');
                         sidebarCollapsedShell.setAttribute('aria-hidden', mobileSidebarOpen ? 'true' : 'false');
+                        sidebarExpandedShell.toggleAttribute('inert', !mobileSidebarOpen);
+                        sidebarCollapsedShell.setAttribute('inert', '');
                         sidebar.classList.remove('-translate-x-full');
                         sidebar.classList.add('translate-x-0', 'pointer-events-auto');
                         sidebar.classList.remove('pointer-events-none');
@@ -1931,8 +2134,9 @@
                     mobileSidebarToggleButtons.forEach((button) => {
                         button.setAttribute('aria-expanded', mobileSidebarOpen ? 'true' : 'false');
                     });
+                    syncHeaderSidebarControls();
                     mobileSidebarIcons.forEach((icon) => {
-                        icon.classList.toggle('rotate-180', mobileSidebarOpen);
+                        icon.classList.remove('rotate-180');
                     });
                     sidebarExpandButton.setAttribute('aria-expanded', mobileSidebarOpen ? 'true' : 'false');
                     sidebarCollapseButton.setAttribute('aria-expanded', mobileSidebarOpen ? 'true' : 'false');
@@ -2318,6 +2522,10 @@
                         .replace('__MESSAGE_ID__', encodeURIComponent(String(messageId)));
                 };
 
+                const buildConversationMessageReactionUrl = (conversationId, messageId) => reactionUrlTemplate
+                    .replace('__CONVERSATION_ID__', encodeURIComponent(String(conversationId)))
+                    .replace('__MESSAGE_ID__', encodeURIComponent(String(messageId)));
+
                 const renderAttachmentMarkup = (attachment) => {
                     const url = attachment.url ?? '';
                     const name = attachment.original_name ?? 'archivo';
@@ -2374,20 +2582,107 @@
                     return (Date.now() - createdAt.getTime()) > messageActionWindowMs;
                 };
 
+                const renderReplyReferenceMarkup = (replyTo) => {
+                    if (!replyTo || !Number(replyTo.id)) {
+                        return '';
+                    }
+
+                    const available = Boolean(replyTo.available);
+                    const author = available ? String(replyTo.author || 'Usuario') : 'Mensaje no disponible';
+                    const preview = String(replyTo.preview || (available ? 'Mensaje sin texto' : 'Mensaje no disponible'));
+
+                    return `
+                        ${available ? `<button type="button" class="mb-2 block w-full min-w-0 cursor-pointer rounded-xl border-l-2 border-brand-primary/50 bg-black/5 px-3 py-2 text-left transition hover:bg-brand-primary/[0.08] focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-primary/40" data-chat-reply-reference data-chat-reply-target-id="${escapeHtml(String(replyTo.id))}" aria-label="Ir al mensaje original">` : `<div class="mb-2 min-w-0 rounded-xl border-l-2 border-brand-primary/50 bg-black/5 px-3 py-2 text-left" data-chat-reply-reference>`}
+                            <p class="truncate text-[11px] font-semibold text-brand-primary">${escapeHtml(author)}</p>
+                            <p class="mt-0.5 truncate text-xs text-slate-500">${escapeHtml(preview)}</p>
+                        ${available ? '</button>' : '</div>'}
+                    `;
+                };
+
+                const normalizeReactions = (reactions) => {
+                    const items = Array.isArray(reactions?.items) ? reactions.items : (Array.isArray(reactions) ? reactions : []);
+                    const safeItems = items.filter((item) => item && String(item.emoji || '') !== '');
+                    const distinct = [...new Set(safeItems.map((item) => String(item.emoji)))];
+
+                    return {
+                        items: safeItems,
+                        preview: distinct.slice(0, 4),
+                        hidden_count: Math.max(0, distinct.length - 4),
+                        distinct_count: distinct.length,
+                        selected_emoji: String(reactions?.selected_emoji || ''),
+                    };
+                };
+
+                const renderReactionBadgeMarkup = (reactions) => {
+                    const summary = normalizeReactions(reactions);
+
+                    if (summary.items.length === 0) {
+                        return '';
+                    }
+
+                    return `<button type="button" class="absolute bottom-0 left-2 z-20 inline-flex max-w-full translate-y-[85%] cursor-pointer items-center gap-1 rounded-full border border-slate-200 bg-white/95 px-2 py-0.5 text-sm shadow-sm transition hover:bg-slate-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-primary/40" data-chat-reactions aria-label="Ver reacciones">${summary.preview.map((emoji) => `<span>${escapeHtml(emoji)}</span>`).join('')}${summary.hidden_count > 0 ? `<span class="text-[11px] font-semibold text-slate-500">+${summary.hidden_count}</span>` : ''}</button>`;
+                };
+
+                const renderReactionPickerMarkup = (message) => {
+                    const selectedEmoji = normalizeReactions(message?.reactions).selected_emoji;
+
+                    return `<div class="mt-0.5 rounded-2xl border border-slate-200 bg-white p-3 shadow-lg" data-chat-reaction-picker>
+                        <p class="mb-2 px-1 text-[11px] font-semibold uppercase tracking-[0.14em] text-slate-500">Reaccionar</p>
+                        <div class="grid grid-cols-6 gap-1">${reactionEmojis.map((emoji) => `<button type="button" class="inline-flex h-9 w-9 cursor-pointer items-center justify-center rounded-xl text-lg transition hover:bg-slate-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-primary/40 ${selectedEmoji === emoji ? 'bg-brand-primary/10 ring-2 ring-brand-primary/40' : ''}" data-chat-reaction-option data-emoji="${escapeHtml(emoji)}" aria-label="Reaccionar con ${escapeHtml(emoji)}">${escapeHtml(emoji)}</button>`).join('')}</div>
+                    </div>`;
+                };
+
+                const renderReactionListMarkup = (reactions) => {
+                    const items = normalizeReactions(reactions).items;
+
+                    return `<div class="min-w-56 max-w-[calc(100vw-1rem)] overflow-y-auto overscroll-contain rounded-2xl border border-slate-200 bg-white p-3 shadow-lg" data-chat-reaction-list>
+                        <p class="mb-2 px-1 text-[11px] font-semibold uppercase tracking-[0.14em] text-slate-500">Reacciones</p>
+                        <div class="grid gap-1">${items.map((item) => `<div class="flex items-center justify-between gap-4 rounded-xl px-2 py-1.5 text-sm text-brand-secondary"><span class="min-w-0 truncate">${escapeHtml(String(item.user_name || 'Usuario'))}</span><span class="text-lg" aria-label="${escapeHtml(String(item.emoji))}">${escapeHtml(String(item.emoji))}</span></div>`).join('')}</div>
+                    </div>`;
+                };
+
                 const renderMessageMenuMarkup = (message) => {
                     const isLocked = isMessageActionLocked(message);
-                    const editButtonClass = isLocked
+                    const canEditOrDelete = Boolean(message?.is_mine) && !Boolean(message?.is_deleted) && !isLocked;
+                    const replyButtonMarkup = `
+                        <button type="button" class="flex w-full cursor-pointer items-center gap-3 rounded-xl px-3 py-2 text-left text-sm font-medium text-brand-secondary transition hover:bg-slate-50" data-chat-message-reply>
+                            <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4 shrink-0 text-brand-primary" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+                                <path stroke-linecap="round" stroke-linejoin="round" d="M9 17 4 12l5-5M4 12h10a6 6 0 0 1 6 6v1" />
+                            </svg>
+                            <span>Responder</span>
+                        </button>`;
+                    const reactionButtonMarkup = `
+                        <button type="button" class="flex w-full cursor-pointer items-center gap-3 rounded-xl px-3 py-2 text-left text-sm font-medium text-brand-secondary transition hover:bg-slate-50" data-chat-message-react>
+                            <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4 shrink-0 text-brand-primary" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+                                <circle cx="12" cy="12" r="9" />
+                                <path stroke-linecap="round" stroke-linejoin="round" d="M9 10h.01M15 10h.01M9 15c.8 1 1.8 1.5 3 1.5S14.2 16 15 15" />
+                            </svg>
+                            <span>Reaccionar</span>
+                        </button>`;
+
+                    if (!message?.is_mine) {
+                        return `
+                        <div class="mt-0.5 grid gap-2 rounded-2xl border border-slate-200 bg-white p-2 shadow-lg">
+                            ${replyButtonMarkup}
+                            ${reactionButtonMarkup}
+                        </div>
+                    `;
+                    }
+
+                    const editButtonClass = !canEditOrDelete
                         ? 'flex w-full cursor-not-allowed items-center gap-3 rounded-xl px-3 py-2 text-left text-sm font-medium text-slate-300 transition'
                         : 'flex w-full cursor-pointer items-center gap-3 rounded-xl px-3 py-2 text-left text-sm font-medium text-brand-secondary transition hover:bg-slate-50';
-                    const deleteButtonClass = isLocked
+                    const deleteButtonClass = !canEditOrDelete
                         ? 'flex w-full cursor-not-allowed items-center gap-3 rounded-xl px-3 py-2 text-left text-sm font-medium text-slate-300 transition'
                         : 'flex w-full cursor-pointer items-center gap-3 rounded-xl px-3 py-2 text-left text-sm font-medium text-rose-600 transition hover:bg-rose-50';
-                    const editIconClass = isLocked ? 'h-4 w-4 shrink-0 text-slate-300' : 'h-4 w-4 shrink-0 text-slate-400';
-                    const deleteIconClass = isLocked ? 'h-4 w-4 shrink-0 text-slate-300' : 'h-4 w-4 shrink-0 text-rose-500';
-                    const disabledAttributes = isLocked ? ' disabled aria-disabled="true"' : '';
+                    const editIconClass = !canEditOrDelete ? 'h-4 w-4 shrink-0 text-slate-300' : 'h-4 w-4 shrink-0 text-slate-400';
+                    const deleteIconClass = !canEditOrDelete ? 'h-4 w-4 shrink-0 text-slate-300' : 'h-4 w-4 shrink-0 text-rose-500';
+                    const disabledAttributes = !canEditOrDelete ? ' disabled aria-disabled="true"' : '';
 
                     return `
                     <div class="mt-0.5 grid gap-2 rounded-2xl border border-slate-200 bg-white p-2 shadow-lg">
+                        ${replyButtonMarkup}
+                        ${reactionButtonMarkup}
                         <button type="button" class="${editButtonClass}" data-chat-message-edit${disabledAttributes}>
                             <svg xmlns="http://www.w3.org/2000/svg" class="${editIconClass}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
                                 <path stroke-linecap="round" stroke-linejoin="round" d="M16.862 3.487a2.5 2.5 0 0 1 3.536 3.536L7.5 19.92 3 21l1.08-4.5L16.862 3.487Z" />
@@ -2430,20 +2725,34 @@
 
                 const setMessageMenuState = (messageId, open) => {
                     const slot = findMessageMenuSlot(messageId);
+                    const messageElement = getMessageElement(messageId);
                     const message = currentMessages.find((item) => Number(item.id) === Number(messageId));
+                    const bubble = messageElement?.querySelector('[data-chat-message-bubble]');
+                    const trigger = bubble?.querySelector('[data-chat-message-trigger]');
+                    const reactionPopover = bubble?.querySelector('[data-chat-reaction-popover]');
 
                     if (!slot) {
                         return;
                     }
 
                     if (open) {
+                        reactionPopover?.remove();
                         slot.classList.remove('hidden');
                         slot.innerHTML = renderMessageMenuMarkup(message);
+                        trigger?.classList.add('opacity-100');
+                        if (trigger) {
+                            trigger.style.opacity = '1';
+                        }
                         return;
                     }
 
                     slot.innerHTML = '';
                     slot.classList.add('hidden');
+                    reactionPopover?.remove();
+                    trigger?.classList.remove('opacity-100');
+                    if (trigger) {
+                        trigger.style.removeProperty('opacity');
+                    }
                 };
 
                 const refreshActiveMessageMenu = () => {
@@ -2451,7 +2760,20 @@
                         return;
                     }
 
-                    setMessageMenuState(activeMessageMenuId, true);
+                    const message = currentMessages.find((item) => Number(item.id) === Number(activeMessageMenuId));
+
+                    if (!message) {
+                        closeMessageMenu();
+                        return;
+                    }
+
+                    if (activeMessageMenuView === 'picker') {
+                        setMessageMenuMarkup(activeMessageMenuId, renderReactionPickerMarkup(message));
+                    } else if (activeMessageMenuView === 'list') {
+                        setMessageMenuMarkup(activeMessageMenuId, renderReactionListMarkup(message.reactions));
+                    } else {
+                        setMessageMenuState(activeMessageMenuId, true);
+                    }
                 };
 
                 const closeDeleteConfirmModal = () => {
@@ -2536,6 +2858,8 @@
                     const isDeleted = Boolean(message.deleted_at);
                     const isEdited = Boolean(message.edited_at && !isDeleted);
                     const isPending = Boolean(message.is_pending);
+                    const hasReplyReference = Boolean(message.reply_to?.id || message.reply_to_message_id);
+                    const isCompactReplyRow = isMine && hasReplyReference;
                     const isEditing = isMine && Number(editingMessageId || 0) === Number(message.id);
                     const editableBody = editingMessageDraft !== '' ? editingMessageDraft : body;
                     const showSenderName = currentConversationIsGroup
@@ -2566,7 +2890,8 @@
                                         <span data-message-time ${showTime ? '' : 'class="hidden"'}>${escapeHtml(currentTimeLabel)}</span>
                                     </div>
                                 ` : `
-                                <div class="group relative min-w-[5.5rem] max-w-full overflow-x-hidden rounded-[1.1rem] px-3 py-2 shadow-sm transition ${isDeleted ? 'border border-dashed border-slate-300 bg-slate-100 text-slate-500' : (isMine ? 'bg-[#d9fdd3] pb-4 pr-8 text-slate-800 hover:shadow-md' : 'border border-slate-200 bg-white text-brand-secondary')}${mentionHighlightClass}${isPending ? ' ring-1 ring-amber-200' : ''}">
+                                <div class="group relative min-w-[5.5rem] max-w-full overflow-visible rounded-[1.1rem] px-3 py-2 ${normalizeReactions(message.reactions).items.length > 0 ? 'mb-5' : ''} shadow-sm transition ${isDeleted ? 'border border-dashed border-slate-300 bg-slate-100 text-slate-500' : (isMine ? 'bg-[#d9fdd3] pb-1.5 px-3 text-slate-800 hover:shadow-md' : 'border border-slate-200 bg-white pb-1.5 px-3 text-brand-secondary')}${mentionHighlightClass}${isPending ? ' ring-1 ring-amber-200' : ''}" data-chat-message-bubble>
+                                    ${renderReplyReferenceMarkup(message.reply_to)}
                                     ${senderNameHtml}
                                     ${isEditing ? `
                                         <textarea rows="1" class="min-w-[8rem] max-w-full resize-none overflow-hidden whitespace-pre-wrap break-words rounded-[1rem] border border-brand-primary/20 bg-white px-3 py-2 text-[15px] text-brand-secondary outline-none focus:border-brand-primary focus:ring-4 focus:ring-brand-primary/10" data-chat-edit-input>${escapeHtml(editableBody)}</textarea>
@@ -2582,7 +2907,8 @@
                                             <span>Este mensaje ha sido eliminado.</span>
                                         </div>
                                     ` : `
-                                        ${body !== '' ? `<p class="whitespace-pre-line break-words [overflow-wrap:anywhere] text-[15px] leading-[1.45]">${renderedBodyHtml || escapeHtml(body)}</p>` : ''}
+                                        <div class="flex w-full min-w-0 items-end gap-2${isCompactReplyRow ? ' justify-end' : ''}">
+                                        ${body !== '' ? `<span class="${isCompactReplyRow ? 'min-w-0 max-w-full shrink' : 'min-w-0 flex-1'} whitespace-pre-line break-words [overflow-wrap:anywhere] text-[15px] leading-[1.45]">${renderedBodyHtml || escapeHtml(body)}</span>` : ''}
                                         ${attachmentsHtml !== '' ? `<div class="${body !== '' ? 'mt-2' : ''} space-y-2">${attachmentsHtml}</div>` : ''}
                                         ${pendingAttachmentsHtml !== '' ? `<div class="${body !== '' || attachmentsHtml !== '' ? 'mt-2' : ''} space-y-2">${pendingAttachmentsHtml}</div>` : ''}
                                         ${isPending ? `
@@ -2594,24 +2920,26 @@
                                                 <span>Enviando...</span>
                                             </div>
                                         ` : ''}
-                                        ${isMine && !isDeleted ? `<button type="button" class="absolute bottom-1 left-2 inline-flex h-5 w-5 cursor-pointer items-center justify-center rounded-full bg-white/75 text-slate-500 opacity-0 shadow-sm transition hover:bg-white hover:text-brand-secondary group-hover:opacity-100" aria-label="Abrir opciones del mensaje" data-chat-message-trigger>
+                                        ${!isDeleted && !isPending ? `<button type="button" class="absolute bottom-1 ${isMine ? 'left-2' : 'right-2'} inline-flex h-5 w-5 cursor-pointer items-center justify-center rounded-full bg-white/75 text-slate-500 opacity-100 shadow-sm transition hover:bg-white hover:text-brand-secondary md:opacity-0 md:group-hover:opacity-100 md:group-focus-within:opacity-100" aria-label="Abrir opciones del mensaje" data-chat-message-trigger>
                                             <svg xmlns="http://www.w3.org/2000/svg" class="h-3.5 w-3.5" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
                                                 <path d="M7.41 8.59 12 13.17l4.59-4.58L18 10l-6 6-6-6z" />
                                             </svg>
                                         </button>` : ''}
-                                        ${isMine && !isDeleted && !isPending ? `<span class="absolute bottom-1.5 right-3 inline-flex items-center ${message.read_at ? 'text-sky-500' : 'text-slate-400'}" data-message-checks>
-                                            <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" viewBox="0 0 24 24" fill="none">
-                                                <line x1="13.22" y1="16.5" x2="21" y2="7.5" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" />
-                                                <polyline points="3 11.88 7 16.5 14.78 7.5" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" fill="none" />
-                                            </svg>
-                                        </span>` : ''}
+                                        <span class="${isCompactReplyRow ? '' : 'ml-auto'} inline-flex shrink-0 items-center gap-1 whitespace-nowrap align-baseline text-[11px] ${isMine ? 'text-slate-500' : 'text-slate-400'}">
+                                            ${isEdited ? '<span class="text-[10px] italic text-slate-400">Editado</span>' : ''}
+                                            <span data-message-time>${escapeHtml(currentTimeLabel)}</span>
+                                            ${isMine && !isDeleted && !isPending ? `<span class="inline-flex items-center ${message.read_at ? 'text-sky-500' : 'text-slate-400'}" data-message-checks>
+                                                <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" viewBox="0 0 24 24" fill="none">
+                                                    <line x1="13.22" y1="16.5" x2="21" y2="7.5" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" />
+                                                    <polyline points="3 11.88 7 16.5 14.78 7.5" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" fill="none" />
+                                                </svg>
+                                            </span>` : ''}
+                                        </span>
+                                        </div>
+                                        ${renderReactionBadgeMarkup(message.reactions)}
                                     `}
                                 </div>
                                 <div class="hidden mt-0.5" data-chat-message-menu-slot></div>
-                                <div class="${showTime ? 'mt-1' : 'mt-0.5'} flex items-center gap-1 text-[11px] ${isMine ? 'justify-end text-slate-500' : 'justify-start text-slate-400'}">
-                                    ${isEdited ? '<span class="text-[10px] italic text-slate-400">Editado</span>' : ''}
-                                    <span data-message-time ${showTime ? '' : 'class="hidden"'}>${escapeHtml(currentTimeLabel)}</span>
-                                </div>
                                 `}
                             </div>
                         </div>
@@ -2660,6 +2988,21 @@
                     messagesContainer.innerHTML = renderedMessages.join('');
                     latestMessageId = Number(safeMessages[safeMessages.length - 1]?.id ?? 0);
 
+                    if (activeMessageMenuId && activeMessageMenuView) {
+                        const activeMessageElement = getMessageElement(activeMessageMenuId);
+                        const activeMessage = safeMessages.find((item) => Number(item.id) === Number(activeMessageMenuId));
+
+                        if (activeMessageElement && activeMessage) {
+                            if (activeMessageMenuView === 'picker') {
+                                setMessageMenuMarkup(activeMessageMenuId, renderReactionPickerMarkup(activeMessage));
+                            } else if (activeMessageMenuView === 'list') {
+                                setMessageMenuMarkup(activeMessageMenuId, renderReactionListMarkup(activeMessage.reactions));
+                            } else {
+                                setMessageMenuState(activeMessageMenuId, true);
+                            }
+                        }
+                    }
+
                     if (preserveScroll === 'exact') {
                         wrapper.scrollTop = previousScrollTop;
                         return;
@@ -2683,9 +3026,19 @@
                     renderMessages(nextMessages, { preserveScroll });
                 };
 
-                const loadOlderMessages = async () => {
+                const getMessageElement = (messageId) => {
+                    const normalizedId = Number(messageId || 0);
+
+                    if (!normalizedId) {
+                        return null;
+                    }
+
+                    return messagesContainer.querySelector(`[data-message-id="${CSS.escape(String(normalizedId))}"]`);
+                };
+
+                const loadOlderMessages = async ({ targetMessageId = 0 } = {}) => {
                     if (!wrapper || !hasComposer || conversationLoading || !hasMoreOlderMessages || isLoadingOlderMessages) {
-                        return;
+                        return false;
                     }
 
                     const conversationId = Number(wrapper.dataset.conversationId || sidebarSelectedConversationId || 0);
@@ -2694,7 +3047,7 @@
 
                     if (!conversationId || !oldestMessageId) {
                         hasMoreOlderMessages = false;
-                        return;
+                        return false;
                     }
 
                     isLoadingOlderMessages = true;
@@ -2713,20 +3066,20 @@
                         });
 
                         if (!response.ok) {
-                            return;
+                            return false;
                         }
 
                         if (requestRevision !== conversationRevision || Number(wrapper.dataset.conversationId || 0) !== conversationId) {
-                            return;
+                            return false;
                         }
 
                         const payload = await response.json();
-                        if (!isCurrentConversationRequest(requestRevision, conversationId)) return;
+                        if (!isCurrentConversationRequest(requestRevision, conversationId)) return false;
                         const olderMessages = Array.isArray(payload.messages) ? payload.messages : [];
 
                         if (olderMessages.length === 0) {
                             hasMoreOlderMessages = Boolean(payload.has_more_older);
-                            return;
+                            return Boolean(targetMessageId && getMessageElement(targetMessageId));
                         }
 
                         hasMoreOlderMessages = Boolean(payload.has_more_older);
@@ -2734,12 +3087,47 @@
                             preserveScroll: 'delta',
                             replace: true,
                         });
+                        return Boolean(targetMessageId && getMessageElement(targetMessageId));
                     } catch (error) {
                         console.error(error);
+                        return false;
                     } finally {
                         isLoadingOlderMessages = false;
                         setHistoryLoaderVisible(false);
                     }
+                };
+
+                const highlightReferencedMessage = async (messageId) => {
+                    const targetId = Number(messageId || 0);
+
+                    if (!targetId) {
+                        return;
+                    }
+
+                    let messageElement = getMessageElement(targetId);
+
+                    while (!messageElement && hasMoreOlderMessages) {
+                        await loadOlderMessages({ targetMessageId: targetId });
+                        messageElement = getMessageElement(targetId);
+                    }
+
+                    if (!messageElement) {
+                        return;
+                    }
+
+                    const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+                    messageElement.scrollIntoView({
+                        behavior: reduceMotion ? 'auto' : 'smooth',
+                        block: 'center',
+                    });
+                    const bubbleElement = messageElement.querySelector('[data-chat-message-bubble]') || messageElement;
+                    bubbleElement.classList.add('ring-2', 'ring-brand-primary', 'shadow-lg', 'ring-offset-2');
+                    bubbleElement.setAttribute('data-chat-reply-target-highlight', 'true');
+
+                    window.setTimeout(() => {
+                        bubbleElement.classList.remove('ring-2', 'ring-brand-primary', 'shadow-lg', 'ring-offset-2');
+                        bubbleElement.removeAttribute('data-chat-reply-target-highlight');
+                    }, 2000);
                 };
 
                 const handleMessagesScroll = () => {
@@ -2784,6 +3172,38 @@
                         editInput.focus();
                         editInput.setSelectionRange(editInput.value.length, editInput.value.length);
                     });
+                };
+
+                const updateReplyPreview = () => {
+                    const isVisible = Boolean(pendingReply);
+                    replyPreview.classList.toggle('hidden', !isVisible);
+                    replyPreview.classList.toggle('flex', isVisible);
+                    replyPreviewAuthor.textContent = isVisible ? String(pendingReply.author || 'Mensaje no disponible') : '';
+                    replyPreviewText.textContent = isVisible ? String(pendingReply.preview || 'Mensaje sin texto') : '';
+                };
+
+                const clearReplyReference = ({ focus = false } = {}) => {
+                    pendingReply = null;
+                    updateReplyPreview();
+                    if (focus) {
+                        focusComposer();
+                    }
+                };
+
+                const beginReply = (message) => {
+                    if (!message || !Number(message.id)) {
+                        return;
+                    }
+
+                    pendingReply = {
+                        id: Number(message.id),
+                        available: !Boolean(message.deleted_at),
+                        author: message.is_system ? 'Sistema' : (message.sender_name || 'Usuario'),
+                        preview: message.preview_text || (message.body || (Array.isArray(message.attachments) && message.attachments.length ? `Archivo: ${message.attachments[0].original_name || 'adjunto'}` : 'Mensaje sin texto')),
+                    };
+                    updateReplyPreview();
+                    closeMessageMenu();
+                    input.focus();
                 };
 
                 const saveInlineEdit = async () => {
@@ -2871,13 +3291,19 @@
                     }
 
                     activeMessageMenuId = null;
+                    activeMessageMenuView = null;
+                };
+
+                const closeReactionList = () => {
+                    if (activeMessageMenuView === 'list') {
+                        closeMessageMenu();
+                    }
                 };
 
                 const openMessageMenu = (messageElement) => {
                     const messageId = Number(messageElement?.dataset.messageId ?? 0);
-                    const isMine = messageElement?.dataset.chatMessageOwner === '1';
 
-                    if (!messageId || !isMine) {
+                    if (!messageId) {
                         return;
                     }
 
@@ -2891,10 +3317,117 @@
                     }
 
                     activeMessageMenuId = messageId;
+                    activeMessageMenuView = 'menu';
                     editingMessageId = null;
                     editingMessageDraft = '';
                     setMessageMenuState(messageId, true);
 
+                };
+
+                const setMessageMenuMarkup = (messageId, markup) => {
+                    const slot = findMessageMenuSlot(messageId);
+                    const messageElement = getMessageElement(messageId);
+                    const trigger = messageElement?.querySelector('[data-chat-message-trigger]');
+                    const bubble = messageElement?.querySelector('[data-chat-message-bubble]');
+
+                    if (!slot || !bubble) return;
+
+                    if (activeMessageMenuView === 'list') {
+                        slot.innerHTML = '';
+                        slot.classList.add('hidden');
+                        bubble.querySelector('[data-chat-reaction-popover]')?.remove();
+
+                        const popover = document.createElement('div');
+                        popover.dataset.chatReactionPopover = 'true';
+                        popover.className = 'absolute left-2 z-40 w-64 max-w-[calc(100vw-1rem)]';
+                        popover.innerHTML = markup;
+                        bubble.appendChild(popover);
+                        const list = popover.querySelector('[data-chat-reaction-list]');
+
+                        window.requestAnimationFrame(() => {
+                            const badge = bubble.querySelector('[data-chat-reactions]');
+                            const badgeRect = badge?.getBoundingClientRect();
+                            const bubbleRect = bubble.getBoundingClientRect();
+                            const availableBelow = badgeRect ? window.innerHeight - badgeRect.bottom - 8 : window.innerHeight - bubbleRect.bottom - 8;
+                            const availableAbove = badgeRect ? badgeRect.top - 8 : bubbleRect.top - 8;
+                            const naturalHeight = list?.scrollHeight || 0;
+                            const openUpward = naturalHeight > availableBelow && availableAbove > availableBelow;
+                            const availableHeight = Math.max(80, Math.min(openUpward ? availableAbove : availableBelow, window.innerHeight - 24));
+
+                            if (openUpward) {
+                                popover.style.bottom = `${Math.max(0, bubbleRect.bottom - (badgeRect?.top || bubbleRect.top) + 8)}px`;
+                                popover.style.top = '';
+                            } else {
+                                popover.style.top = `${Math.max(0, (badgeRect?.bottom || bubbleRect.bottom) - bubbleRect.top + 8)}px`;
+                                popover.style.bottom = '';
+                            }
+
+                            if (list) {
+                                list.style.maxHeight = `${availableHeight}px`;
+                            }
+                        });
+
+                        trigger?.classList.add('opacity-100');
+                        if (trigger) trigger.style.opacity = '1';
+                        return;
+                    }
+
+                    bubble.querySelector('[data-chat-reaction-popover]')?.remove();
+                    slot.classList.remove('hidden');
+                    slot.innerHTML = markup;
+                    trigger?.classList.add('opacity-100');
+                    if (trigger) trigger.style.opacity = '1';
+                };
+
+                const openReactionPicker = (messageElement) => {
+                    const messageId = Number(messageElement?.dataset.messageId || 0);
+                    const message = currentMessages.find((item) => Number(item.id) === messageId);
+                    if (!messageId || !message) return;
+                    activeMessageMenuId = messageId;
+                    activeMessageMenuView = 'picker';
+                    setMessageMenuMarkup(messageId, renderReactionPickerMarkup(message));
+                };
+
+                const openReactionList = (messageElement) => {
+                    const messageId = Number(messageElement?.dataset.messageId || 0);
+                    const message = currentMessages.find((item) => Number(item.id) === messageId);
+                    if (!messageId || !message) return;
+                    activeMessageMenuId = messageId;
+                    activeMessageMenuView = 'list';
+                    setMessageMenuMarkup(messageId, renderReactionListMarkup(message.reactions));
+                };
+
+                const toggleMessageReaction = async (messageId, emoji) => {
+                    const conversationId = Number(wrapper.dataset.conversationId || sidebarSelectedConversationId || 0);
+                    if (!conversationId || !messageId || !reactionUrlTemplate) return;
+
+                    try {
+                        const response = await fetch(buildConversationMessageReactionUrl(conversationId, messageId), {
+                            method: 'POST',
+                            headers: {
+                                'Content-Type': 'application/json',
+                                'X-Requested-With': 'XMLHttpRequest',
+                                'X-CSRF-TOKEN': csrfToken,
+                                Accept: 'application/json',
+                            },
+                            body: JSON.stringify({ emoji }),
+                        });
+                        const payload = await response.json().catch(() => ({}));
+                        if (!response.ok) {
+                            showChatError(payload?.message || 'No se pudo guardar la reacción.');
+                            return;
+                        }
+
+                        const message = currentMessages.find((item) => Number(item.id) === Number(messageId));
+                        if (message) {
+                            message.reactions = normalizeReactions(payload.reactions);
+                            closeMessageMenu();
+                            renderMessages(currentMessages, { preserveScroll: 'exact' });
+                        }
+                    } catch (error) {
+                        console.error(error);
+                        showChatError('No se pudo guardar la reacción.');
+                    }
                 };
 
                 const getActiveMessage = () => currentMessages.find((message) => Number(message.id) === Number(activeMessageMenuId));
@@ -2909,6 +3442,11 @@
                     }
 
                     closeMessageMenu();
+
+                    if (action === 'reply') {
+                        beginReply(message);
+                        return;
+                    }
 
                     if (action === 'edit') {
                         if (isMessageActionLocked(message)) {
@@ -3353,6 +3891,7 @@
                         editingMessageId = null;
                         editingMessageDraft = '';
                         clearComposerMentions();
+                        clearReplyReference();
 
                         updateHeader(payload);
                         setSidebarTab(currentConversationIsGroup ? 'groups' : 'chats');
@@ -3987,6 +4526,8 @@
                         return;
                     }
 
+                    const draftReply = pendingReply ? { ...pendingReply } : null;
+
                     const pendingMessage = buildPendingOutgoingMessage({
                         body,
                         attachments: attachmentSnapshot.map((file) => ({
@@ -3994,6 +4535,7 @@
                             size_label: `${Math.ceil(Number(file.size || 0) / 1024)} KB`,
                         })),
                         mentionedUserIds: composerMentionIds,
+                        replyTo: draftReply,
                     });
                     const draftBody = input.value;
                     const draftAttachments = [...attachmentSnapshot];
@@ -4008,6 +4550,8 @@
                                 composerMentionIds = draftMentionIds;
                                 syncAttachmentInputFiles();
                                 renderAttachmentsPreview();
+                                pendingReply = draftReply;
+                                updateReplyPreview();
                             }
                         } else if (!conversationDrafts.has(conversationId) || (!conversationDrafts.get(conversationId).body && !conversationDrafts.get(conversationId).attachments.length)) {
                             conversationDrafts.set(conversationId, { body: draftBody, attachments: draftAttachments, mentionIds: draftMentionIds });
@@ -4018,6 +4562,9 @@
                     formData.append('_token', csrfToken);
                     formData.append('conversation_id', String(conversationId));
                     formData.append('body', body);
+                    if (draftReply?.available && Number(draftReply.id) > 0) {
+                        formData.append('reply_to_message_id', String(draftReply.id));
+                    }
                     draftMentionIds.forEach((mentionedUserId) => {
                         formData.append('mentioned_user_ids[]', String(mentionedUserId));
                     });
@@ -4033,6 +4580,7 @@
                     renderAttachmentsPreview();
                     closeEmojiPicker();
                     clearComposerMentions();
+                    clearReplyReference();
                     focusComposer();
 
                     applyMessagesPayload([...currentMessages, pendingMessage], {
@@ -4171,7 +4719,11 @@
 
                 mobileSidebarToggleButtons.forEach((button) => {
                     button.addEventListener('click', () => {
-                        mobileSidebarOpen ? closeChatSidebar() : openChatSidebar();
+                        if (window.matchMedia('(max-width: 767px)').matches) {
+                            mobileSidebarOpen ? closeChatSidebar() : openChatSidebar();
+                        } else {
+                            setSidebarCollapsed(!sidebarCollapsed);
+                        }
                     });
                 });
 
@@ -4197,6 +4749,9 @@
                     if (window.matchMedia('(min-width: 768px)').matches) {
                         closeChatSidebar();
                         setSidebarCollapsed(sidebarCollapsed);
+                    } else {
+                        setMobileSidebarOpen(false);
+                    mobileSidebarToggleButtons.forEach((button) => button.classList.remove('hidden', 'md:hidden'));
                     }
                 });
 
@@ -4206,6 +4761,22 @@
                 }, { passive: true });
 
                 messagesContainer.addEventListener('click', (event) => {
+                    const reactionBadge = event.target.closest('[data-chat-reactions]');
+                    if (reactionBadge) {
+                        event.preventDefault();
+                        event.stopPropagation();
+                        openReactionList(reactionBadge.closest('[data-message-id]'));
+                        return;
+                    }
+
+                    const replyReference = event.target.closest('[data-chat-reply-reference][data-chat-reply-target-id]');
+                    if (replyReference) {
+                        event.preventDefault();
+                        event.stopPropagation();
+                        void highlightReferencedMessage(replyReference.dataset.chatReplyTargetId);
+                        return;
+                    }
+
                     const trigger = event.target.closest('[data-chat-message-trigger]');
                     if (trigger) {
                         event.preventDefault();
@@ -4214,6 +4785,30 @@
                         if (messageElement) {
                             openMessageMenu(messageElement);
                         }
+                        return;
+                    }
+
+                    const replyButton = event.target.closest('[data-chat-message-reply]');
+                    if (replyButton) {
+                        event.preventDefault();
+                        event.stopPropagation();
+                        void applyMessageAction('reply');
+                        return;
+                    }
+
+                    const reactionButton = event.target.closest('[data-chat-message-react]');
+                    if (reactionButton) {
+                        event.preventDefault();
+                        event.stopPropagation();
+                        openReactionPicker(reactionButton.closest('[data-message-id]'));
+                        return;
+                    }
+
+                    const reactionOption = event.target.closest('[data-chat-reaction-option]');
+                    if (reactionOption) {
+                        event.preventDefault();
+                        event.stopPropagation();
+                        void toggleMessageReaction(activeMessageMenuId, reactionOption.dataset.emoji || '');
                         return;
                     }
 
@@ -4247,6 +4842,10 @@
                         renderMessages(currentMessages);
                         return;
                     }
+                });
+
+                replyCancelButton.addEventListener('click', () => {
+                    clearReplyReference({ focus: true });
                 });
 
                 document.addEventListener('click', (event) => {
@@ -4544,6 +5143,7 @@
                 });
 
                 autoScroll();
+                updateReplyPreview();
                 window.renderAttachmentsPreview?.();
                 setInterval(() => {
                     if (shouldRunChatPolling()) {
@@ -4556,7 +5156,6 @@
                     const link = event.target.closest('[data-chat-conversation-link], [data-chat-recipient-link], [data-chat-group-link]');
 
                     if (!link) {
-                        closeMessageMenu();
                         return;
                     }
 
@@ -4581,12 +5180,52 @@
                 });
 
                 document.addEventListener('click', (event) => {
-                    if (event.target.closest('[data-message-id]')) {
+                    if (activeMessageMenuView === 'list') {
+                        const opener = getMessageElement(activeMessageMenuId)?.querySelector('[data-chat-reactions]');
+
+                        // Reuse the selector's direct contains() test. Only the pill
+                        // that opened the list is inside; the list itself is outside.
+                        if (!opener || !opener.contains(event.target)) {
+                            closeReactionList();
+                        }
+
+                        return;
+                    }
+
+                    if (activeMessageMenuView === 'picker') {
+                        const picker = getMessageElement(activeMessageMenuId)?.querySelector('[data-chat-reaction-picker]');
+
+                        // Keep the picker open only while interacting with its own
+                        // grid. A click anywhere else is an outside click.
+                        if (picker && picker.contains(event.target)) {
+                            return;
+                        }
+
+                        closeMessageMenu();
+                        return;
+                    }
+
+                    if (activeMessageMenuView === 'menu') {
+                        const messageMenu = findMessageMenuSlot(activeMessageMenuId);
+                        const messageTrigger = getMessageElement(activeMessageMenuId)?.querySelector('[data-chat-message-trigger]');
+
+                        // Keep the menu open only for its own actions and trigger.
+                        // Any other click, including the rest of the message bubble,
+                        // is an outside click.
+                        if (messageMenu?.contains(event.target) || messageTrigger?.contains(event.target)) {
+                            return;
+                        }
+
+                        closeMessageMenu();
+                        return;
+                    }
+
+                    if (event.target instanceof Element && event.target.closest('[data-message-id]')) {
                         return;
                     }
 
                     closeMessageMenu();
-                });
+                }, true);
 
                 window.addEventListener('popstate', () => {
                     const conversationId = new URL(window.location.href).searchParams.get('conversation');

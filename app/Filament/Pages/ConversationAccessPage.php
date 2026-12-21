@@ -284,7 +284,7 @@ class ConversationAccessPage extends Page implements HasTable
         $lastPage = max(1, (int) ceil($this->selectedMessagesTotal / $this->selectedMessagesPerPage));
         $this->selectedMessagesPage = min($this->selectedMessagesPage, $lastPage);
         $this->selectedMessages = $messagesQuery
-            ->with(['sender', 'revisions'])
+            ->with(['sender', 'revisions', 'replyToMessage.sender'])
             ->orderBy('created_at')
             ->orderBy('id')
             ->forPage($this->selectedMessagesPage, $this->selectedMessagesPerPage)
@@ -368,7 +368,7 @@ class ConversationAccessPage extends Page implements HasTable
 
             $messages = $conversation->messages()
                 ->withTrashed()
-                ->with(['sender', 'revisions'])
+                ->with(['sender', 'revisions', 'replyToMessage.sender'])
                 ->orderBy('created_at')
                 ->orderBy('id')
                 ->get();
@@ -405,6 +405,8 @@ class ConversationAccessPage extends Page implements HasTable
                 'sent_at',
                 'status',
                 'content',
+                'reply_to_message_id',
+                'reply_to_message_content',
                 'edited_at',
                 'previous_content',
                 'deleted_at',
@@ -422,10 +424,14 @@ class ConversationAccessPage extends Page implements HasTable
                     $conversation->conversation_type_label,
                     $conversation->conversation_display_name,
                     $message->sender?->name ?? 'Sistema',
-                    $message->isSystemMessage() ? 'system' : 'user',
+                    $message->isSystemMessage() ? 'system' : ($message->reply_to_message_id ? 'reply' : 'user'),
                     $message->created_at?->format('Y-m-d H:i:s'),
                     $message->accessMessageStateLabel(),
                     $message->accessMessageContent(),
+                    $message->reply_to_message_id,
+                    $message->replyToMessage && ! $message->replyToMessage->trashed()
+                        ? $message->replyToMessage->accessMessageContent()
+                        : ($message->reply_to_message_id ? 'Mensaje no disponible' : ''),
                     $message->edited_at?->format('Y-m-d H:i:s'),
                     $latestRevision?->body ?? '',
                     $message->deleted_at?->format('Y-m-d H:i:s'),
