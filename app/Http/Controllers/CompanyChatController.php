@@ -316,6 +316,7 @@ class CompanyChatController extends Controller
         $allowedAttachmentMimeRule = 'mimes:jpg,jpeg,png,webp,gif,svg,pdf,txt,md,csv,doc,docx,xls,xlsx,ppt,pptx,zip,rar,json';
         $validated = $request->validate([
             'body' => ['nullable', 'string', 'max:4000'],
+            'reply_to_message_id' => ['nullable', 'integer'],
             'attachments' => ['nullable', 'array', 'max:4'],
             'attachments.*' => [
                 'file',
@@ -345,6 +346,19 @@ class CompanyChatController extends Controller
         }
 
         $body = trim((string) ($validated['body'] ?? ''));
+        $replyToMessageId = $validated['reply_to_message_id'] ?? null;
+        $replyToMessage = null;
+        if ($replyToMessageId !== null) {
+            $replyToMessage = $conversation->messages()
+                ->whereKey((int) $replyToMessageId)
+                ->first();
+
+            if (! $replyToMessage) {
+                throw ValidationException::withMessages([
+                    'reply_to_message_id' => 'El mensaje al que intentas responder ya no está disponible.',
+                ]);
+            }
+        }
         $attachments = $this->storeAttachments($request);
         $mentionedUserIds = $this->sanitizeMentionedUserIds(
             $conversation,
@@ -358,9 +372,10 @@ class CompanyChatController extends Controller
             ]);
         }
 
-        $message = DB::transaction(function () use ($conversation, $request, $body, $attachments, $mentionedUserIds): CompanyChatMessage {
+        $message = DB::transaction(function () use ($conversation, $request, $body, $attachments, $mentionedUserIds, $replyToMessageId): CompanyChatMessage {
             $message = $conversation->messages()->create([
                 'sender_id' => $request->user()->id,
+                'reply_to_message_id' => $replyToMessageId,
                 'body' => $body,
                 'attachments' => $attachments,
                 'mentioned_user_ids' => $mentionedUserIds,
@@ -372,7 +387,7 @@ class CompanyChatController extends Controller
                 'last_message_excerpt' => $message->preview_text,
             ])->save();
 
-            return $message->load('sender');
+            return $message->load(['sender', 'replyToMessage.sender']);
         });
 
         $this->hydrateMessageMentions(collect([$message]), $request->user());
@@ -448,7 +463,7 @@ class CompanyChatController extends Controller
         $this->refreshConversationSummary($conversation);
 
         if ($request->expectsJson()) {
-            $message = $message->load('sender');
+            $message = $message->load(['sender', 'replyToMessage.sender']);
             $this->hydrateMessageMentions(collect([$message]), $request->user());
 
             return response()->json([
@@ -471,6 +486,7 @@ class CompanyChatController extends Controller
                     'show_time' => true,
                     'read_at' => $message->read_at?->toIso8601String(),
                     'attachments' => $this->formatAttachmentsForPayload($message),
+                    'reply_to' => $this->replyToMessagePayload($message),
                 ],
                 'conversation_id' => $conversation->id,
                 'last_message_at' => $conversation->fresh()->last_message_at?->toIso8601String(),
@@ -622,7 +638,7 @@ class CompanyChatController extends Controller
     ): array {
         $query = $conversation->messages()
             ->withTrashed()
-            ->with('sender');
+            ->with(['sender', 'replyToMessage.sender']);
 
         $hasMoreOlder = false;
         $hasMoreNewer = false;
@@ -1436,6 +1452,35 @@ class CompanyChatController extends Controller
             'show_time' => $forceShowTime || $nextDateKey !== $currentDateKey || $nextLabel !== $currentLabel,
             'read_at' => $message->read_at?->toIso8601String(),
             'attachments' => $this->formatAttachmentsForPayload($message),
+            'reply_to' => $this->replyToMessagePayload($message),
+        ];
+    }
+
+    /**
+     * @return array{id:int,available:bool,author:string|null,preview:string}|null
+     */
+    private function replyToMessagePayload(CompanyChatMessage $message): ?array
+    {
+        if (! $message->reply_to_message_id) {
+            return null;
+        }
+
+        $replyTo = $message->replyToMessage;
+
+        if (! $replyTo || $replyTo->trashed()) {
+            return [
+                'id' => $message->reply_to_message_id ? (int) $message->reply_to_message_id : null,
+                'available' => false,
+                'author' => null,
+                'preview' => 'Mensaje no disponible',
+            ];
+        }
+
+        return [
+            'id' => (int) $replyTo->id,
+            'available' => true,
+            'author' => $replyTo->isSystemMessage() ? 'Sistema' : ($replyTo->sender?->name ?? 'Usuario'),
+            'preview' => $replyTo->preview_text,
         ];
     }
 

@@ -91,6 +91,70 @@ class ConversationAccessPageTest extends TestCase
         ]);
     }
 
+    public function test_conversation_viewer_identifies_replies_and_keeps_the_original_link_after_edit_or_delete(): void
+    {
+        $manager = User::factory()->create(['role' => User::ROLE_MANAGER]);
+        $this->grantPermissionToRole(User::ROLE_MANAGER);
+        $sender = User::factory()->create(['name' => 'Emisor visor']);
+        $recipient = User::factory()->create(['name' => 'Receptor visor']);
+        $conversation = CompanyChatConversation::query()->create([
+            'user_one_id' => min($sender->id, $recipient->id),
+            'user_two_id' => max($sender->id, $recipient->id),
+        ]);
+
+        $editedOriginal = CompanyChatMessage::query()->create([
+            'company_chat_conversation_id' => $conversation->id,
+            'sender_id' => $sender->id,
+            'body' => 'Original que se editará',
+        ]);
+        $editedOriginal->update([
+            'body' => 'Original editado',
+            'edited_at' => now(),
+        ]);
+        $editedReply = CompanyChatMessage::query()->create([
+            'company_chat_conversation_id' => $conversation->id,
+            'sender_id' => $recipient->id,
+            'body' => 'Respuesta al editado',
+            'reply_to_message_id' => $editedOriginal->id,
+        ]);
+        $deletedOriginal = CompanyChatMessage::query()->create([
+            'company_chat_conversation_id' => $conversation->id,
+            'sender_id' => $recipient->id,
+            'body' => 'Original que se eliminará',
+        ]);
+        $deletedOriginal->delete();
+        $deletedReply = CompanyChatMessage::query()->create([
+            'company_chat_conversation_id' => $conversation->id,
+            'sender_id' => $sender->id,
+            'body' => 'Respuesta al eliminado',
+            'reply_to_message_id' => $deletedOriginal->id,
+        ]);
+        $normal = CompanyChatMessage::query()->create([
+            'company_chat_conversation_id' => $conversation->id,
+            'sender_id' => $sender->id,
+            'body' => 'Mensaje normal sin cita',
+        ]);
+
+        Livewire::actingAs($manager);
+
+        Livewire::test(ConversationAccessPage::class)
+            ->mountTableAction('access', $conversation->getKey())
+            ->setTableActionData(['reason' => 'Revisión de respuestas'])
+            ->callMountedTableAction()
+            ->assertSee('data-chat-reply-target-id="' . $editedOriginal->id . '"', false)
+            ->assertSee('Respuesta al mensaje #' . $editedOriginal->id)
+            ->assertSee('Original editado')
+            ->assertSee('data-chat-reply-target-id="' . $deletedOriginal->id . '"', false)
+            ->assertSee('Respuesta al mensaje #' . $deletedOriginal->id)
+            ->assertSee('Mensaje no disponible')
+            ->assertDontSee('data-chat-reply-target-id="' . $normal->id . '"', false)
+            ->assertSee('Mensaje normal sin cita');
+
+        $this->assertSame($editedOriginal->id, $editedReply->refresh()->reply_to_message_id);
+        $this->assertSame($deletedOriginal->id, $deletedReply->refresh()->reply_to_message_id);
+        $this->assertNull($normal->refresh()->reply_to_message_id);
+    }
+
     public function test_user_with_direct_permission_can_access_the_page_and_logs(): void
     {
         $user = User::factory()->create([

@@ -19,6 +19,7 @@ class CompanyChatMessage extends Model
     protected $fillable = [
         'company_chat_conversation_id',
         'sender_id',
+        'reply_to_message_id',
         'body',
         'attachments',
         'mentioned_user_ids',
@@ -47,6 +48,11 @@ class CompanyChatMessage extends Model
     public function sender(): BelongsTo
     {
         return $this->belongsTo(User::class, 'sender_id');
+    }
+
+    public function replyToMessage(): BelongsTo
+    {
+        return $this->belongsTo(self::class, 'reply_to_message_id')->withTrashed();
     }
 
     public function revisions(): HasMany

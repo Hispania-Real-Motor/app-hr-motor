@@ -121,6 +121,83 @@ class CompanyChatTest extends TestCase
         ]);
     }
 
+    public function test_reply_references_do_not_leak_into_normal_messages(): void
+    {
+        $sender = User::factory()->create(['name' => 'Emisor Respuestas']);
+        $recipient = User::factory()->create(['name' => 'Receptor Respuestas']);
+
+        $this->acceptChatPolicy($sender);
+        $this->acceptChatPolicy($recipient);
+
+        $conversation = CompanyChatConversation::query()->create([
+            'user_one_id' => min($sender->id, $recipient->id),
+            'user_two_id' => max($sender->id, $recipient->id),
+        ]);
+
+        $normalBefore = CompanyChatMessage::query()->create([
+            'company_chat_conversation_id' => $conversation->id,
+            'sender_id' => $sender->id,
+            'body' => 'Mensaje normal propio',
+        ]);
+        $incoming = CompanyChatMessage::query()->create([
+            'company_chat_conversation_id' => $conversation->id,
+            'sender_id' => $recipient->id,
+            'body' => 'Mensaje normal ajeno',
+        ]);
+
+        $ownReplyResponse = $this->actingAs($sender)
+            ->postJson(route('chat.beta.messages.store', $conversation), [
+                'body' => 'Respuesta al mensaje propio',
+                'reply_to_message_id' => $normalBefore->id,
+            ])
+            ->assertOk();
+        $ownReply = CompanyChatMessage::query()->latest('id')->firstOrFail();
+
+        $incomingReplyResponse = $this->actingAs($sender)
+            ->postJson(route('chat.beta.messages.store', $conversation), [
+                'body' => 'Respuesta al mensaje ajeno',
+                'reply_to_message_id' => $incoming->id,
+            ])
+            ->assertOk();
+        $incomingReply = CompanyChatMessage::query()->latest('id')->firstOrFail();
+
+        $normalAfterResponse = $this->actingAs($sender)
+            ->postJson(route('chat.beta.messages.store', $conversation), [
+                'body' => 'Mensaje normal posterior',
+            ])
+            ->assertOk();
+        $normalAfter = CompanyChatMessage::query()->latest('id')->firstOrFail();
+
+        $this->assertNull($normalBefore->refresh()->reply_to_message_id);
+        $this->assertNull($incoming->refresh()->reply_to_message_id);
+        $this->assertSame($normalBefore->id, $ownReply->reply_to_message_id);
+        $this->assertSame($incoming->id, $incomingReply->reply_to_message_id);
+        $this->assertNull($normalAfter->reply_to_message_id);
+        $this->assertSame($normalBefore->id, $ownReplyResponse->json('message.reply_to.id'));
+        $this->assertSame($incoming->id, $incomingReplyResponse->json('message.reply_to.id'));
+        $this->assertNull($normalAfterResponse->json('message.reply_to.id'));
+
+        $history = $this->actingAs($sender)
+            ->getJson(route('chat.beta.messages.index', $conversation))
+            ->assertOk()
+            ->json('messages');
+
+        $this->assertCount(5, $history);
+        $this->assertSame(2, collect($history)->filter(fn (array $message): bool => (int) data_get($message, 'reply_to.id') > 0)->count());
+        $this->assertSame(3, collect($history)->filter(fn (array $message): bool => (int) data_get($message, 'reply_to.id') === 0)->count());
+
+        $page = $this->actingAs($sender)
+            ->get(route('chat.beta', ['conversation' => $conversation->id]))
+            ->assertOk();
+
+        $page
+            ->assertSee('data-chat-reply-target-id="' . $normalBefore->id . '"', false)
+            ->assertSee('data-chat-reply-target-id="' . $incoming->id . '"', false)
+            ->assertDontSee('data-chat-reply-target-id="' . $normalAfter->id . '"', false)
+            ->assertSee('prefers-reduced-motion: reduce', false)
+            ->assertSee('loadOlderMessages({ targetMessageId: targetId })', false);
+    }
+
     public function test_entering_chat_does_not_select_or_mark_a_conversation_as_read(): void
     {
         $sender = User::factory()->create();

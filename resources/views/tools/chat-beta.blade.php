@@ -26,6 +26,29 @@
         $groupUnreadBadgeLabel = $groupUnreadTotal > 9 ? '+9' : (string) $groupUnreadTotal;
         $chatMessagesPageSize = 24;
         $chatMessagesSyncOverlap = 16;
+        $replyPreviewForMessage = static function ($message): ?array {
+            if (! $message?->reply_to_message_id) {
+                return null;
+            }
+
+            $replyTo = $message?->replyToMessage;
+
+            if (! $replyTo || $replyTo->trashed()) {
+                return [
+                    'id' => $message?->reply_to_message_id ? (int) $message->reply_to_message_id : null,
+                    'available' => false,
+                    'author' => null,
+                    'preview' => 'Mensaje no disponible',
+                ];
+            }
+
+            return [
+                'id' => (int) $replyTo->id,
+                'available' => true,
+                'author' => $replyTo->isSystemMessage() ? 'Sistema' : ($replyTo->sender?->name ?? 'Usuario'),
+                'preview' => $replyTo->preview_text,
+            ];
+        };
     @endphp
     <script>
         window.chatInitialConversationIsGroup = @js($selectedConversationIsGroup);
@@ -680,6 +703,7 @@
                                         $topMarginClass = 'mt-0.5';
                                     }
                                     $messageAttachments = collect($message->attachments ?? []);
+                                    $replyPreview = $replyPreviewForMessage($message);
                                     $isDeleted = $message->deleted_at !== null;
                                     $isEdited = $message->edited_at !== null && ! $isDeleted;
                                     $showSenderName = $selectedConversationIsGroup
@@ -712,15 +736,29 @@
                                                 <span data-message-time @if (! $showTime) class="hidden" @endif>{{ $currentTimeLabel }}</span>
                                             </div>
                                         @else
-                                            <div class="group relative min-w-[5rem] max-w-full overflow-x-hidden rounded-[1.1rem] px-3 py-2 shadow-sm transition {{ $isDeleted ? 'border border-dashed border-slate-300 bg-slate-100 text-slate-500' : ($isMine ? 'bg-[#d9fdd3] pb-4 pr-8 text-slate-800 hover:shadow-md' : 'border border-slate-200 bg-white text-brand-secondary') }} {{ (! $isDeleted && ! $isMine && (bool) ($message->mentions_auth_user ?? false)) ? 'ring-2 ring-sky-300 bg-sky-50/80 shadow-md' : '' }}">
+                                            <div class="group relative min-w-[5rem] max-w-full overflow-x-hidden rounded-[1.1rem] px-3 py-2 shadow-sm transition {{ $isDeleted ? 'border border-dashed border-slate-300 bg-slate-100 text-slate-500' : ($isMine ? 'bg-[#d9fdd3] pb-1.5 px-3 text-slate-800 hover:shadow-md' : 'border border-slate-200 bg-white pb-1.5 px-3 text-brand-secondary') }} {{ (! $isDeleted && ! $isMine && (bool) ($message->mentions_auth_user ?? false)) ? 'ring-2 ring-sky-300 bg-sky-50/80 shadow-md' : '' }}" data-chat-message-bubble>
+                                                @if ($replyPreview && ($replyPreview['id'] || $message->reply_to_message_id))
+                                                    @if ($replyPreview['available'])
+                                                        <button type="button" class="mb-2 block w-full min-w-0 cursor-pointer rounded-xl border-l-2 border-brand-primary/50 bg-black/5 px-3 py-2 text-left transition hover:bg-brand-primary/[0.08] focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-primary/40" data-chat-reply-reference data-chat-reply-target-id="{{ $replyPreview['id'] }}" aria-label="Ir al mensaje original">
+                                                    @else
+                                                        <div class="mb-2 min-w-0 rounded-xl border-l-2 border-brand-primary/50 bg-black/5 px-3 py-2 text-left" data-chat-reply-reference>
+                                                    @endif
+                                                        <p class="truncate text-[11px] font-semibold text-brand-primary">{{ $replyPreview['available'] ? ($replyPreview['author'] ?: 'Usuario') : 'Mensaje no disponible' }}</p>
+                                                        <p class="mt-0.5 truncate text-xs text-slate-500">{{ $replyPreview['preview'] }}</p>
+                                                    @if ($replyPreview['available'])
+                                                        </button>
+                                                    @else
+                                                        </div>
+                                                    @endif
+                                                @endif
                                                 @if ($showSenderName)
                                                     <p class="mb-1 truncate text-[11px] font-semibold uppercase tracking-[0.16em] text-slate-500">
                                                         {{ $message->sender?->name ?? 'Usuario' }}
                                                     </p>
                                                 @endif
-                                                @if ($isMine && ! $isDeleted)
+                                                @if (! $isSystem && ! $isDeleted)
                                                     <button type="button"
-                                                        class="absolute bottom-1 left-2 inline-flex h-5 w-5 cursor-pointer items-center justify-center rounded-full bg-white/75 text-slate-500 opacity-0 shadow-sm transition hover:bg-white hover:text-brand-secondary group-hover:opacity-100"
+                                                        class="absolute bottom-1 {{ $isMine ? 'left-2' : 'right-2' }} inline-flex h-5 w-5 cursor-pointer items-center justify-center rounded-full bg-white/75 text-slate-500 opacity-100 shadow-sm transition hover:bg-white hover:text-brand-secondary md:opacity-0 md:group-hover:opacity-100 md:group-focus-within:opacity-100"
                                                         aria-label="Abrir opciones del mensaje"
                                                         data-chat-message-trigger>
                                                         <svg xmlns="http://www.w3.org/2000/svg" class="h-3.5 w-3.5" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
@@ -729,7 +767,8 @@
                                                     </button>
                                                 @endif
 
-                                                <div class="min-w-0 max-w-full overflow-x-hidden" data-chat-message-content>
+                                                <div class="contents" data-chat-message-content>
+                                                    <div class="flex w-full min-w-0 items-end gap-2 {{ ($isMine && $replyPreview && ($replyPreview['id'] || $message->reply_to_message_id)) ? 'justify-end' : '' }}">
                                                     @if ($isDeleted)
                                                         <div class="flex items-center gap-2 text-sm font-medium text-slate-500">
                                                             <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
@@ -738,7 +777,7 @@
                                                             <span>Este mensaje ha sido eliminado.</span>
                                                         </div>
                                                     @elseif (filled($message->body))
-                                                        <p class="whitespace-pre-line break-words [overflow-wrap:anywhere] text-[15px] leading-[1.45]">{!! $message->rendered_body_html ?? e($message->body) !!}</p>
+                                                        <span class="{{ ($isMine && $replyPreview && ($replyPreview['id'] || $message->reply_to_message_id)) ? 'min-w-0 max-w-full shrink' : 'min-w-0 flex-1' }} whitespace-pre-line break-words [overflow-wrap:anywhere] text-[15px] leading-[1.45]">{!! $message->rendered_body_html ?? e($message->body) !!}</span>
                                                     @endif
 
                                                     @if (! $isDeleted && $messageAttachments->isNotEmpty())
@@ -791,16 +830,6 @@
                                                         </div>
                                                     @endif
 
-                                                    @if ($isMine && ! $isDeleted)
-                                                        <span class="absolute bottom-1.5 right-3 inline-flex items-center {{ $message->read_at ? 'text-sky-500' : 'text-slate-400' }}" data-message-checks>
-                                                        <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" viewBox="0 0 24 24" fill="none">
-                                                                <line x1="13.22" y1="16.5" x2="21" y2="7.5" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" />
-                                                                <polyline points="3 11.88 7 16.5 14.78 7.5" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" fill="none" />
-                                                            </svg>
-                                                        </span>
-                                                    @endif
-                                                </div>
-
                                                 @if ($isMine)
                                                     <div class="hidden" data-chat-message-inline-editor>
                                                         <textarea
@@ -813,14 +842,24 @@
                                                         </div>
                                                     </div>
                                                 @endif
-                                            </div>
-                                            <div class="hidden mt-0.5" data-chat-message-menu-slot></div>
-                                            <div class="{{ $showTime ? 'mt-1' : 'mt-0.5' }} flex items-center gap-1 text-[11px] {{ $isMine ? 'justify-end text-slate-500' : 'justify-start text-slate-400' }}">
+                                                <span class="{{ ($isMine && $replyPreview && ($replyPreview['id'] || $message->reply_to_message_id)) ? '' : 'ml-auto' }} inline-flex shrink-0 items-center gap-1 whitespace-nowrap align-baseline text-[11px] {{ $isMine ? 'text-slate-500' : 'text-slate-400' }}">
                                                 @if ($isEdited)
                                                     <span class="text-[10px] italic text-slate-400">Editado</span>
                                                 @endif
-                                                <span data-message-time @if (! $showTime) class="hidden" @endif>{{ $currentTimeLabel }}</span>
+                                                <span data-message-time>{{ $currentTimeLabel }}</span>
+                                                @if ($isMine && ! $isDeleted)
+                                                    <span class="inline-flex items-center {{ $message->read_at ? 'text-sky-500' : 'text-slate-400' }}" data-message-checks>
+                                                        <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" viewBox="0 0 24 24" fill="none">
+                                                            <line x1="13.22" y1="16.5" x2="21" y2="7.5" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" />
+                                                            <polyline points="3 11.88 7 16.5 14.78 7.5" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" fill="none" />
+                                                        </svg>
+                                                    </span>
+                                                @endif
+                                                </span>
+                                                    </div>
+                                                </div>
                                             </div>
+                                            <div class="hidden mt-0.5" data-chat-message-menu-slot></div>
                                         @endif
                                     </div>
                                 </div>
@@ -856,6 +895,16 @@
                                 Este usuario está desactivado. No puedes enviarle mensajes, emojis ni archivos.
                             </div>
                         @endif
+
+                        <div class="mb-3 hidden items-start gap-3 rounded-[1.2rem] border border-brand-primary/15 bg-brand-primary/[0.04] px-3 py-2.5" data-chat-reply-preview aria-live="polite">
+                            <div class="min-w-0 flex-1 border-l-2 border-brand-primary/60 pl-3">
+                                <p class="truncate text-xs font-semibold text-brand-primary" data-chat-reply-preview-author></p>
+                                <p class="mt-0.5 truncate text-sm text-slate-500" data-chat-reply-preview-text></p>
+                            </div>
+                            <button type="button" class="inline-flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-full text-slate-400 transition hover:bg-white hover:text-rose-500" aria-label="Cancelar respuesta" data-chat-reply-cancel>
+                                <span aria-hidden="true" class="text-xl leading-none">×</span>
+                            </button>
+                        </div>
 
                         <div class="absolute bottom-full right-16 mb-3 hidden w-72 rounded-[1.5rem] border border-slate-200 bg-white p-3 shadow-xl" data-chat-emoji-picker>
                             <div class="grid grid-cols-8 gap-1">
@@ -1148,6 +1197,10 @@
                 const attachmentsButton = document.querySelector('[data-chat-attachments-button]');
                 const attachmentsPreview = document.querySelector('[data-chat-attachments-preview]');
                 const attachmentsChips = document.querySelector('[data-chat-attachments-chips]');
+                const replyPreview = document.querySelector('[data-chat-reply-preview]');
+                const replyPreviewAuthor = document.querySelector('[data-chat-reply-preview-author]');
+                const replyPreviewText = document.querySelector('[data-chat-reply-preview-text]');
+                const replyCancelButton = document.querySelector('[data-chat-reply-cancel]');
                 const composerShell = document.querySelector('[data-chat-composer-shell]');
                 const composerDropzoneHint = document.querySelector('[data-chat-dropzone-hint]');
                 const conversationPane = document.querySelector('[data-chat-conversation-pane]');
@@ -1254,7 +1307,7 @@
                     return;
                 }
 
-                const hasComposer = Boolean(wrapper && messagesContainer && form && input && pollUrl && messagesUrlTemplate && storeUrlTemplate && attachmentsInput && attachmentsButton && attachmentsPreview && attachmentsChips && composerShell && composerDropzoneHint && conversationPane && conversationDropzoneHint && chatError && emojiButton && emojiPicker && mentionSuggestionsPanel && mentionSuggestionsList);
+                const hasComposer = Boolean(wrapper && messagesContainer && form && input && pollUrl && messagesUrlTemplate && storeUrlTemplate && attachmentsInput && attachmentsButton && attachmentsPreview && attachmentsChips && replyPreview && replyPreviewAuthor && replyPreviewText && replyCancelButton && composerShell && composerDropzoneHint && conversationPane && conversationDropzoneHint && chatError && emojiButton && emojiPicker && mentionSuggestionsPanel && mentionSuggestionsList);
                 const canCompose = hasComposer && !composerDisabled;
                 let currentConversationIsGroup = Boolean(window.chatInitialConversationIsGroup);
                 let currentConversationParticipants = Array.isArray(window.chatInitialConversationParticipants) ? window.chatInitialConversationParticipants : [];
@@ -1281,6 +1334,7 @@
                 let activeMessageMenuId = null;
                 let editingMessageId = null;
                 let editingMessageDraft = '';
+                let pendingReply = null;
                 let pendingDeleteMessageId = null;
                 let conversationRevision = 0;
                 let conversationLoading = false;
@@ -1341,7 +1395,7 @@
                 let realtimeSuppressed = false;
                 let chatRealtimeConnected = false;
                 const realtimeCurrentUserId = Number(window.chatCurrentUserId || 0);
-                currentMessages = @js($selectedConversationMessages->values()->map(function ($message, $index) use ($authUser, $selectedConversationMessages) {
+                currentMessages = @js($selectedConversationMessages->values()->map(function ($message, $index) use ($authUser, $selectedConversationMessages, $replyPreviewForMessage) {
                     $nextMessage = $selectedConversationMessages->get($index + 1);
                     $currentTimeLabel = $message->created_at?->translatedFormat('H:i');
                     $nextTimeLabel = $nextMessage?->created_at?->translatedFormat('H:i');
@@ -1362,6 +1416,10 @@
                         'updated_at' => $message->updated_at?->toIso8601String(),
                         'edited_at' => $message->edited_at?->toIso8601String(),
                         'deleted_at' => $message->deleted_at?->toIso8601String(),
+                        'preview_text' => $message->preview_text,
+                        'sender_name' => $message->is_system ? null : $message->sender?->name,
+                        'is_system' => (bool) $message->is_system,
+                        'reply_to' => $replyPreviewForMessage($message),
                         'created_at_label' => $currentTimeLabel,
                         'show_time' => $nextDateKey !== $currentDateKey || $nextTimeLabel !== $currentTimeLabel,
                     ];
@@ -1378,6 +1436,9 @@
                             mentioned_user_ids: Array.isArray(message.mentioned_user_ids) ? message.mentioned_user_ids.map((value) => Number(value)).sort((first, second) => first - second) : [],
                             mentions_me: Boolean(message.mentions_me),
                             attachments_count: Array.isArray(message.attachments) ? message.attachments.length : 0,
+                            reply_to_id: Number(message.reply_to?.id ?? message.reply_to_message_id ?? 0),
+                            reply_to_available: Boolean(message.reply_to?.available),
+                            reply_to_preview: String(message.reply_to?.preview ?? ''),
                         })),
                     );
                 };
@@ -1423,7 +1484,7 @@
 
                     return Array.from(mergedMessages.values()).sort(compareMessagesChronologically);
                 };
-                const buildPendingOutgoingMessage = ({ body, attachments = [], mentionedUserIds = [] }) => {
+                const buildPendingOutgoingMessage = ({ body, attachments = [], mentionedUserIds = [], replyTo = null }) => {
                     const now = new Date();
                     const isoNow = now.toISOString();
                     return {
@@ -1445,6 +1506,7 @@
                         show_time: true,
                         is_pending: true,
                         pending_attachments: Array.isArray(attachments) ? attachments : [],
+                        reply_to: replyTo,
                     };
                 };
                 const getPersistedMessageIds = () => {
@@ -2468,20 +2530,55 @@
                     return (Date.now() - createdAt.getTime()) > messageActionWindowMs;
                 };
 
+                const renderReplyReferenceMarkup = (replyTo) => {
+                    if (!replyTo || !Number(replyTo.id)) {
+                        return '';
+                    }
+
+                    const available = Boolean(replyTo.available);
+                    const author = available ? String(replyTo.author || 'Usuario') : 'Mensaje no disponible';
+                    const preview = String(replyTo.preview || (available ? 'Mensaje sin texto' : 'Mensaje no disponible'));
+
+                    return `
+                        ${available ? `<button type="button" class="mb-2 block w-full min-w-0 cursor-pointer rounded-xl border-l-2 border-brand-primary/50 bg-black/5 px-3 py-2 text-left transition hover:bg-brand-primary/[0.08] focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-primary/40" data-chat-reply-reference data-chat-reply-target-id="${escapeHtml(String(replyTo.id))}" aria-label="Ir al mensaje original">` : `<div class="mb-2 min-w-0 rounded-xl border-l-2 border-brand-primary/50 bg-black/5 px-3 py-2 text-left" data-chat-reply-reference>`}
+                            <p class="truncate text-[11px] font-semibold text-brand-primary">${escapeHtml(author)}</p>
+                            <p class="mt-0.5 truncate text-xs text-slate-500">${escapeHtml(preview)}</p>
+                        ${available ? '</button>' : '</div>'}
+                    `;
+                };
+
                 const renderMessageMenuMarkup = (message) => {
                     const isLocked = isMessageActionLocked(message);
-                    const editButtonClass = isLocked
+                    const canEditOrDelete = Boolean(message?.is_mine) && !Boolean(message?.is_deleted) && !isLocked;
+                    const replyButtonMarkup = `
+                        <button type="button" class="flex w-full cursor-pointer items-center gap-3 rounded-xl px-3 py-2 text-left text-sm font-medium text-brand-secondary transition hover:bg-slate-50" data-chat-message-reply>
+                            <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4 shrink-0 text-brand-primary" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+                                <path stroke-linecap="round" stroke-linejoin="round" d="M9 17 4 12l5-5M4 12h10a6 6 0 0 1 6 6v1" />
+                            </svg>
+                            <span>Responder</span>
+                        </button>`;
+
+                    if (!message?.is_mine) {
+                        return `
+                        <div class="mt-0.5 grid gap-2 rounded-2xl border border-slate-200 bg-white p-2 shadow-lg">
+                            ${replyButtonMarkup}
+                        </div>
+                    `;
+                    }
+
+                    const editButtonClass = !canEditOrDelete
                         ? 'flex w-full cursor-not-allowed items-center gap-3 rounded-xl px-3 py-2 text-left text-sm font-medium text-slate-300 transition'
                         : 'flex w-full cursor-pointer items-center gap-3 rounded-xl px-3 py-2 text-left text-sm font-medium text-brand-secondary transition hover:bg-slate-50';
-                    const deleteButtonClass = isLocked
+                    const deleteButtonClass = !canEditOrDelete
                         ? 'flex w-full cursor-not-allowed items-center gap-3 rounded-xl px-3 py-2 text-left text-sm font-medium text-slate-300 transition'
                         : 'flex w-full cursor-pointer items-center gap-3 rounded-xl px-3 py-2 text-left text-sm font-medium text-rose-600 transition hover:bg-rose-50';
-                    const editIconClass = isLocked ? 'h-4 w-4 shrink-0 text-slate-300' : 'h-4 w-4 shrink-0 text-slate-400';
-                    const deleteIconClass = isLocked ? 'h-4 w-4 shrink-0 text-slate-300' : 'h-4 w-4 shrink-0 text-rose-500';
-                    const disabledAttributes = isLocked ? ' disabled aria-disabled="true"' : '';
+                    const editIconClass = !canEditOrDelete ? 'h-4 w-4 shrink-0 text-slate-300' : 'h-4 w-4 shrink-0 text-slate-400';
+                    const deleteIconClass = !canEditOrDelete ? 'h-4 w-4 shrink-0 text-slate-300' : 'h-4 w-4 shrink-0 text-rose-500';
+                    const disabledAttributes = !canEditOrDelete ? ' disabled aria-disabled="true"' : '';
 
                     return `
                     <div class="mt-0.5 grid gap-2 rounded-2xl border border-slate-200 bg-white p-2 shadow-lg">
+                        ${replyButtonMarkup}
                         <button type="button" class="${editButtonClass}" data-chat-message-edit${disabledAttributes}>
                             <svg xmlns="http://www.w3.org/2000/svg" class="${editIconClass}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
                                 <path stroke-linecap="round" stroke-linejoin="round" d="M16.862 3.487a2.5 2.5 0 0 1 3.536 3.536L7.5 19.92 3 21l1.08-4.5L16.862 3.487Z" />
@@ -2525,6 +2622,8 @@
                 const setMessageMenuState = (messageId, open) => {
                     const slot = findMessageMenuSlot(messageId);
                     const message = currentMessages.find((item) => Number(item.id) === Number(messageId));
+                    const bubble = slot?.closest('[data-chat-message-bubble]');
+                    const trigger = bubble?.querySelector('[data-chat-message-trigger]');
 
                     if (!slot) {
                         return;
@@ -2533,11 +2632,19 @@
                     if (open) {
                         slot.classList.remove('hidden');
                         slot.innerHTML = renderMessageMenuMarkup(message);
+                        trigger?.classList.add('opacity-100');
+                        if (trigger) {
+                            trigger.style.opacity = '1';
+                        }
                         return;
                     }
 
                     slot.innerHTML = '';
                     slot.classList.add('hidden');
+                    trigger?.classList.remove('opacity-100');
+                    if (trigger) {
+                        trigger.style.removeProperty('opacity');
+                    }
                 };
 
                 const refreshActiveMessageMenu = () => {
@@ -2630,6 +2737,8 @@
                     const isDeleted = Boolean(message.deleted_at);
                     const isEdited = Boolean(message.edited_at && !isDeleted);
                     const isPending = Boolean(message.is_pending);
+                    const hasReplyReference = Boolean(message.reply_to?.id || message.reply_to_message_id);
+                    const isCompactReplyRow = isMine && hasReplyReference;
                     const isEditing = isMine && Number(editingMessageId || 0) === Number(message.id);
                     const editableBody = editingMessageDraft !== '' ? editingMessageDraft : body;
                     const showSenderName = currentConversationIsGroup
@@ -2660,7 +2769,8 @@
                                         <span data-message-time ${showTime ? '' : 'class="hidden"'}>${escapeHtml(currentTimeLabel)}</span>
                                     </div>
                                 ` : `
-                                <div class="group relative min-w-[5.5rem] max-w-full overflow-x-hidden rounded-[1.1rem] px-3 py-2 shadow-sm transition ${isDeleted ? 'border border-dashed border-slate-300 bg-slate-100 text-slate-500' : (isMine ? 'bg-[#d9fdd3] pb-4 pr-8 text-slate-800 hover:shadow-md' : 'border border-slate-200 bg-white text-brand-secondary')}${mentionHighlightClass}${isPending ? ' ring-1 ring-amber-200' : ''}">
+                                <div class="group relative min-w-[5.5rem] max-w-full overflow-x-hidden rounded-[1.1rem] px-3 py-2 shadow-sm transition ${isDeleted ? 'border border-dashed border-slate-300 bg-slate-100 text-slate-500' : (isMine ? 'bg-[#d9fdd3] pb-1.5 px-3 text-slate-800 hover:shadow-md' : 'border border-slate-200 bg-white pb-1.5 px-3 text-brand-secondary')}${mentionHighlightClass}${isPending ? ' ring-1 ring-amber-200' : ''}" data-chat-message-bubble>
+                                    ${renderReplyReferenceMarkup(message.reply_to)}
                                     ${senderNameHtml}
                                     ${isEditing ? `
                                         <textarea rows="1" class="min-w-[8rem] max-w-full resize-none overflow-hidden whitespace-pre-wrap break-words rounded-[1rem] border border-brand-primary/20 bg-white px-3 py-2 text-[15px] text-brand-secondary outline-none focus:border-brand-primary focus:ring-4 focus:ring-brand-primary/10" data-chat-edit-input>${escapeHtml(editableBody)}</textarea>
@@ -2676,7 +2786,8 @@
                                             <span>Este mensaje ha sido eliminado.</span>
                                         </div>
                                     ` : `
-                                        ${body !== '' ? `<p class="whitespace-pre-line break-words [overflow-wrap:anywhere] text-[15px] leading-[1.45]">${renderedBodyHtml || escapeHtml(body)}</p>` : ''}
+                                        <div class="flex w-full min-w-0 items-end gap-2${isCompactReplyRow ? ' justify-end' : ''}">
+                                        ${body !== '' ? `<span class="${isCompactReplyRow ? 'min-w-0 max-w-full shrink' : 'min-w-0 flex-1'} whitespace-pre-line break-words [overflow-wrap:anywhere] text-[15px] leading-[1.45]">${renderedBodyHtml || escapeHtml(body)}</span>` : ''}
                                         ${attachmentsHtml !== '' ? `<div class="${body !== '' ? 'mt-2' : ''} space-y-2">${attachmentsHtml}</div>` : ''}
                                         ${pendingAttachmentsHtml !== '' ? `<div class="${body !== '' || attachmentsHtml !== '' ? 'mt-2' : ''} space-y-2">${pendingAttachmentsHtml}</div>` : ''}
                                         ${isPending ? `
@@ -2688,24 +2799,25 @@
                                                 <span>Enviando...</span>
                                             </div>
                                         ` : ''}
-                                        ${isMine && !isDeleted ? `<button type="button" class="absolute bottom-1 left-2 inline-flex h-5 w-5 cursor-pointer items-center justify-center rounded-full bg-white/75 text-slate-500 opacity-0 shadow-sm transition hover:bg-white hover:text-brand-secondary group-hover:opacity-100" aria-label="Abrir opciones del mensaje" data-chat-message-trigger>
+                                        ${!isDeleted && !isPending ? `<button type="button" class="absolute bottom-1 ${isMine ? 'left-2' : 'right-2'} inline-flex h-5 w-5 cursor-pointer items-center justify-center rounded-full bg-white/75 text-slate-500 opacity-100 shadow-sm transition hover:bg-white hover:text-brand-secondary md:opacity-0 md:group-hover:opacity-100 md:group-focus-within:opacity-100" aria-label="Abrir opciones del mensaje" data-chat-message-trigger>
                                             <svg xmlns="http://www.w3.org/2000/svg" class="h-3.5 w-3.5" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
                                                 <path d="M7.41 8.59 12 13.17l4.59-4.58L18 10l-6 6-6-6z" />
                                             </svg>
                                         </button>` : ''}
-                                        ${isMine && !isDeleted && !isPending ? `<span class="absolute bottom-1.5 right-3 inline-flex items-center ${message.read_at ? 'text-sky-500' : 'text-slate-400'}" data-message-checks>
-                                            <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" viewBox="0 0 24 24" fill="none">
-                                                <line x1="13.22" y1="16.5" x2="21" y2="7.5" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" />
-                                                <polyline points="3 11.88 7 16.5 14.78 7.5" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" fill="none" />
-                                            </svg>
-                                        </span>` : ''}
+                                        <span class="${isCompactReplyRow ? '' : 'ml-auto'} inline-flex shrink-0 items-center gap-1 whitespace-nowrap align-baseline text-[11px] ${isMine ? 'text-slate-500' : 'text-slate-400'}">
+                                            ${isEdited ? '<span class="text-[10px] italic text-slate-400">Editado</span>' : ''}
+                                            <span data-message-time>${escapeHtml(currentTimeLabel)}</span>
+                                            ${isMine && !isDeleted && !isPending ? `<span class="inline-flex items-center ${message.read_at ? 'text-sky-500' : 'text-slate-400'}" data-message-checks>
+                                                <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" viewBox="0 0 24 24" fill="none">
+                                                    <line x1="13.22" y1="16.5" x2="21" y2="7.5" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" />
+                                                    <polyline points="3 11.88 7 16.5 14.78 7.5" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" fill="none" />
+                                                </svg>
+                                            </span>` : ''}
+                                        </span>
+                                        </div>
                                     `}
                                 </div>
                                 <div class="hidden mt-0.5" data-chat-message-menu-slot></div>
-                                <div class="${showTime ? 'mt-1' : 'mt-0.5'} flex items-center gap-1 text-[11px] ${isMine ? 'justify-end text-slate-500' : 'justify-start text-slate-400'}">
-                                    ${isEdited ? '<span class="text-[10px] italic text-slate-400">Editado</span>' : ''}
-                                    <span data-message-time ${showTime ? '' : 'class="hidden"'}>${escapeHtml(currentTimeLabel)}</span>
-                                </div>
                                 `}
                             </div>
                         </div>
@@ -2777,9 +2889,19 @@
                     renderMessages(nextMessages, { preserveScroll });
                 };
 
-                const loadOlderMessages = async () => {
+                const getMessageElement = (messageId) => {
+                    const normalizedId = Number(messageId || 0);
+
+                    if (!normalizedId) {
+                        return null;
+                    }
+
+                    return messagesContainer.querySelector(`[data-message-id="${CSS.escape(String(normalizedId))}"]`);
+                };
+
+                const loadOlderMessages = async ({ targetMessageId = 0 } = {}) => {
                     if (!wrapper || !hasComposer || conversationLoading || !hasMoreOlderMessages || isLoadingOlderMessages) {
-                        return;
+                        return false;
                     }
 
                     const conversationId = Number(wrapper.dataset.conversationId || sidebarSelectedConversationId || 0);
@@ -2788,7 +2910,7 @@
 
                     if (!conversationId || !oldestMessageId) {
                         hasMoreOlderMessages = false;
-                        return;
+                        return false;
                     }
 
                     isLoadingOlderMessages = true;
@@ -2807,20 +2929,20 @@
                         });
 
                         if (!response.ok) {
-                            return;
+                            return false;
                         }
 
                         if (requestRevision !== conversationRevision || Number(wrapper.dataset.conversationId || 0) !== conversationId) {
-                            return;
+                            return false;
                         }
 
                         const payload = await response.json();
-                        if (!isCurrentConversationRequest(requestRevision, conversationId)) return;
+                        if (!isCurrentConversationRequest(requestRevision, conversationId)) return false;
                         const olderMessages = Array.isArray(payload.messages) ? payload.messages : [];
 
                         if (olderMessages.length === 0) {
                             hasMoreOlderMessages = Boolean(payload.has_more_older);
-                            return;
+                            return Boolean(targetMessageId && getMessageElement(targetMessageId));
                         }
 
                         hasMoreOlderMessages = Boolean(payload.has_more_older);
@@ -2828,12 +2950,47 @@
                             preserveScroll: 'delta',
                             replace: true,
                         });
+                        return Boolean(targetMessageId && getMessageElement(targetMessageId));
                     } catch (error) {
                         console.error(error);
+                        return false;
                     } finally {
                         isLoadingOlderMessages = false;
                         setHistoryLoaderVisible(false);
                     }
+                };
+
+                const highlightReferencedMessage = async (messageId) => {
+                    const targetId = Number(messageId || 0);
+
+                    if (!targetId) {
+                        return;
+                    }
+
+                    let messageElement = getMessageElement(targetId);
+
+                    while (!messageElement && hasMoreOlderMessages) {
+                        await loadOlderMessages({ targetMessageId: targetId });
+                        messageElement = getMessageElement(targetId);
+                    }
+
+                    if (!messageElement) {
+                        return;
+                    }
+
+                    const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+                    messageElement.scrollIntoView({
+                        behavior: reduceMotion ? 'auto' : 'smooth',
+                        block: 'center',
+                    });
+                    const bubbleElement = messageElement.querySelector('[data-chat-message-bubble]') || messageElement;
+                    bubbleElement.classList.add('ring-2', 'ring-brand-primary', 'shadow-lg', 'ring-offset-2');
+                    bubbleElement.setAttribute('data-chat-reply-target-highlight', 'true');
+
+                    window.setTimeout(() => {
+                        bubbleElement.classList.remove('ring-2', 'ring-brand-primary', 'shadow-lg', 'ring-offset-2');
+                        bubbleElement.removeAttribute('data-chat-reply-target-highlight');
+                    }, 2000);
                 };
 
                 const handleMessagesScroll = () => {
@@ -2878,6 +3035,38 @@
                         editInput.focus();
                         editInput.setSelectionRange(editInput.value.length, editInput.value.length);
                     });
+                };
+
+                const updateReplyPreview = () => {
+                    const isVisible = Boolean(pendingReply);
+                    replyPreview.classList.toggle('hidden', !isVisible);
+                    replyPreview.classList.toggle('flex', isVisible);
+                    replyPreviewAuthor.textContent = isVisible ? String(pendingReply.author || 'Mensaje no disponible') : '';
+                    replyPreviewText.textContent = isVisible ? String(pendingReply.preview || 'Mensaje sin texto') : '';
+                };
+
+                const clearReplyReference = ({ focus = false } = {}) => {
+                    pendingReply = null;
+                    updateReplyPreview();
+                    if (focus) {
+                        focusComposer();
+                    }
+                };
+
+                const beginReply = (message) => {
+                    if (!message || !Number(message.id)) {
+                        return;
+                    }
+
+                    pendingReply = {
+                        id: Number(message.id),
+                        available: !Boolean(message.deleted_at),
+                        author: message.is_system ? 'Sistema' : (message.sender_name || 'Usuario'),
+                        preview: message.preview_text || (message.body || (Array.isArray(message.attachments) && message.attachments.length ? `Archivo: ${message.attachments[0].original_name || 'adjunto'}` : 'Mensaje sin texto')),
+                    };
+                    updateReplyPreview();
+                    closeMessageMenu();
+                    input.focus();
                 };
 
                 const saveInlineEdit = async () => {
@@ -2969,9 +3158,8 @@
 
                 const openMessageMenu = (messageElement) => {
                     const messageId = Number(messageElement?.dataset.messageId ?? 0);
-                    const isMine = messageElement?.dataset.chatMessageOwner === '1';
 
-                    if (!messageId || !isMine) {
+                    if (!messageId) {
                         return;
                     }
 
@@ -3003,6 +3191,11 @@
                     }
 
                     closeMessageMenu();
+
+                    if (action === 'reply') {
+                        beginReply(message);
+                        return;
+                    }
 
                     if (action === 'edit') {
                         if (isMessageActionLocked(message)) {
@@ -3447,6 +3640,7 @@
                         editingMessageId = null;
                         editingMessageDraft = '';
                         clearComposerMentions();
+                        clearReplyReference();
 
                         updateHeader(payload);
                         setSidebarTab(currentConversationIsGroup ? 'groups' : 'chats');
@@ -4081,6 +4275,8 @@
                         return;
                     }
 
+                    const draftReply = pendingReply ? { ...pendingReply } : null;
+
                     const pendingMessage = buildPendingOutgoingMessage({
                         body,
                         attachments: attachmentSnapshot.map((file) => ({
@@ -4088,6 +4284,7 @@
                             size_label: `${Math.ceil(Number(file.size || 0) / 1024)} KB`,
                         })),
                         mentionedUserIds: composerMentionIds,
+                        replyTo: draftReply,
                     });
                     const draftBody = input.value;
                     const draftAttachments = [...attachmentSnapshot];
@@ -4102,6 +4299,8 @@
                                 composerMentionIds = draftMentionIds;
                                 syncAttachmentInputFiles();
                                 renderAttachmentsPreview();
+                                pendingReply = draftReply;
+                                updateReplyPreview();
                             }
                         } else if (!conversationDrafts.has(conversationId) || (!conversationDrafts.get(conversationId).body && !conversationDrafts.get(conversationId).attachments.length)) {
                             conversationDrafts.set(conversationId, { body: draftBody, attachments: draftAttachments, mentionIds: draftMentionIds });
@@ -4112,6 +4311,9 @@
                     formData.append('_token', csrfToken);
                     formData.append('conversation_id', String(conversationId));
                     formData.append('body', body);
+                    if (draftReply?.available && Number(draftReply.id) > 0) {
+                        formData.append('reply_to_message_id', String(draftReply.id));
+                    }
                     draftMentionIds.forEach((mentionedUserId) => {
                         formData.append('mentioned_user_ids[]', String(mentionedUserId));
                     });
@@ -4127,6 +4329,7 @@
                     renderAttachmentsPreview();
                     closeEmojiPicker();
                     clearComposerMentions();
+                    clearReplyReference();
                     focusComposer();
 
                     applyMessagesPayload([...currentMessages, pendingMessage], {
@@ -4307,6 +4510,14 @@
                 }, { passive: true });
 
                 messagesContainer.addEventListener('click', (event) => {
+                    const replyReference = event.target.closest('[data-chat-reply-reference][data-chat-reply-target-id]');
+                    if (replyReference) {
+                        event.preventDefault();
+                        event.stopPropagation();
+                        void highlightReferencedMessage(replyReference.dataset.chatReplyTargetId);
+                        return;
+                    }
+
                     const trigger = event.target.closest('[data-chat-message-trigger]');
                     if (trigger) {
                         event.preventDefault();
@@ -4315,6 +4526,14 @@
                         if (messageElement) {
                             openMessageMenu(messageElement);
                         }
+                        return;
+                    }
+
+                    const replyButton = event.target.closest('[data-chat-message-reply]');
+                    if (replyButton) {
+                        event.preventDefault();
+                        event.stopPropagation();
+                        void applyMessageAction('reply');
                         return;
                     }
 
@@ -4348,6 +4567,10 @@
                         renderMessages(currentMessages);
                         return;
                     }
+                });
+
+                replyCancelButton.addEventListener('click', () => {
+                    clearReplyReference({ focus: true });
                 });
 
                 document.addEventListener('click', (event) => {
@@ -4645,6 +4868,7 @@
                 });
 
                 autoScroll();
+                updateReplyPreview();
                 window.renderAttachmentsPreview?.();
                 setInterval(() => {
                     if (shouldRunChatPolling()) {
